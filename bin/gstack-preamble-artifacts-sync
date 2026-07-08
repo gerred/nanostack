@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -u
+
+# Runtime helper for the generated skill preamble. Keep this logic here instead
+# of duplicating a large bash block into every generated SKILL.md.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GSTACK_HOME_DIR="${GSTACK_HOME:-$HOME/.gstack}"
+SYNC_BIN="$SCRIPT_DIR/gstack-brain-sync"
+CONFIG_BIN="$SCRIPT_DIR/gstack-config"
+
+if [ -f "$HOME/.gstack-artifacts-remote.txt" ]; then
+  REMOTE_FILE="$HOME/.gstack-artifacts-remote.txt"
+else
+  REMOTE_FILE="$HOME/.gstack-brain-remote.txt"
+fi
+
+# /sync-gbrain context-load: teach the agent to use gbrain when it is
+# configured and the current worktree is pinned.
+GBRAIN_CONFIG="$HOME/.gbrain/config.json"
+if [ -f "$GBRAIN_CONFIG" ] && command -v gbrain >/dev/null 2>&1; then
+  VERSION_OK=$(gbrain --version 2>/dev/null | grep -c '^gbrain ' || echo 0)
+  if [ "$VERSION_OK" -gt 0 ] 2>/dev/null; then
+    REPO_TOP=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
+    if [ -n "$REPO_TOP" ] && [ -f "$REPO_TOP/.gbrain-source" ]; then
+      echo "GBrain configured. Prefer \`gbrain search\`/\`gbrain query\` over Grep for"
+      echo "semantic questions; use \`gbrain code-def\`/\`code-refs\`/\`code-callers\` for"
+      echo "symbol-aware code lookup. See \"## GBrain Search Guidance\" in CLAUDE.md."
+      echo "Run /sync-gbrain to refresh."
+    else
+      echo "GBrain configured but this worktree isn't pinned yet. Run \`/sync-gbrain --full\`"
+      echo "before relying on \`gbrain search\` for code questions in this worktree."
+      echo "Falls back to Grep until pinned."
+    fi
+  fi
+fi
+
+SYNC_MODE=$("$CONFIG_BIN" get artifacts_sync_mode 2>/dev/null || echo off)
+SYNC_PROMPTED=$("$CONFIG_BIN" get artifacts_sync_mode_prompted 2>/dev/null || echo false)
+
+gbrain_available() {
+  command -v gbrain >/dev/null 2>&1 || return 1
+  gbrain doctor --fast --json >/dev/null 2>&1 || gbrain --version >/dev/null 2>&1
+}
+
+# Detect remote-MCP mode. Local artifacts sync is a no-op there because the
+# brain server owns GitHub/GitLab pulls.
+MCP_MODE="none"
+if command -v jq >/dev/null 2>&1 && [ -f "$HOME/.claude.json" ]; then
+  MCP_TYPE=$(jq -r '.mcpServers.gbrain.type // .mcpServers.gbrain.transport // empty' "$HOME/.claude.json" 2>/dev/null)
+  case "$MCP_TYPE" in
+    url|http|sse) MCP_MODE="remote-http" ;;
+    stdio) MCP_MODE="local-stdio" ;;
+  esac
+fi
+
+if [ -f "$REMOTE_FILE" ] && [ ! -d "$GSTACK_HOME_DIR/.git" ] && [ "$SYNC_MODE" = "off" ]; then
+  NEW_URL=$(head -1 "$REMOTE_FILE" 2>/dev/null | tr -d '[:space:]')
+  if [ -n "$NEW_URL" ]; then
+    echo "ARTIFACTS_SYNC: artifacts repo detected: $NEW_URL"
+    echo "ARTIFACTS_SYNC: run 'gstack-brain-restore' to pull your cross-machine artifacts (or 'gstack-config set artifacts_sync_mode off' to dismiss forever)"
+  fi
+fi
+
+if [ -d "$GSTACK_HOME_DIR/.git" ] && [ "$SYNC_MODE" != "off" ]; then
+  LAST_PULL_FILE="$GSTACK_HOME_DIR/.brain-last-pull"
+  NOW=$(date +%s)
+  DO_PULL=1
+  if [ -f "$LAST_PULL_FILE" ]; then
+    LAST=$(cat "$LAST_PULL_FILE" 2>/dev/null || echo 0)
+    AGE=$(( NOW - LAST ))
+    [ "$AGE" -lt 86400 ] && DO_PULL=0
+  fi
+  if [ "$DO_PULL" = "1" ]; then
+    ( cd "$GSTACK_HOME_DIR" && git fetch origin >/dev/null 2>&1 && git merge --ff-only "origin/$(git rev-parse --abbrev-ref HEAD)" >/dev/null 2>&1 ) || true
+    echo "$NOW" > "$LAST_PULL_FILE"
+  fi
+  "$SYNC_BIN" --once 2>/dev/null || true
+fi
+
+if [ "$MCP_MODE" = "remote-http" ]; then
+  GBRAIN_HOST=$(jq -r '.mcpServers.gbrain.url // empty' "$HOME/.claude.json" 2>/dev/null | sed -E 's|^https?://([^/:]+).*|\1|')
+  echo "ARTIFACTS_SYNC: remote-mode (managed by brain server ${GBRAIN_HOST:-remote})"
+elif [ -d "$GSTACK_HOME_DIR/.git" ] && [ "$SYNC_MODE" != "off" ]; then
+  QUEUE_DEPTH=0
+  [ -f "$GSTACK_HOME_DIR/.brain-queue.jsonl" ] && QUEUE_DEPTH=$(wc -l < "$GSTACK_HOME_DIR/.brain-queue.jsonl" | tr -d ' ')
+  LAST_PUSH="never"
+  [ -f "$GSTACK_HOME_DIR/.brain-last-push" ] && LAST_PUSH=$(cat "$GSTACK_HOME_DIR/.brain-last-push" 2>/dev/null || echo never)
+  echo "ARTIFACTS_SYNC: mode=$SYNC_MODE | last_push=$LAST_PUSH | queue=$QUEUE_DEPTH"
+else
+  echo "ARTIFACTS_SYNC: off"
+  if [ "$SYNC_PROMPTED" != "true" ] && gbrain_available; then
+    cat <<'EOF'
+ARTIFACTS_SYNC_ACTION: Ask once using AskUserQuestion:
+Message: gstack can publish your artifacts (CEO plans, designs, reports) to a private GitHub repo that GBrain indexes across machines. How much should sync?
+Options: A) Everything allowlisted (recommended), B) Only artifacts, C) Decline, keep everything local.
+After answer: run `gstack-config set artifacts_sync_mode <full|artifacts-only|off>` and `gstack-config set artifacts_sync_mode_prompted true`.
+If A/B and ~/.gstack/.git is missing, ask whether to run `gstack-artifacts-init`. Do not block the skill.
+EOF
+  fi
+fi

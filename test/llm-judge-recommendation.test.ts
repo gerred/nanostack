@@ -63,6 +63,19 @@ describeIfSelected('judgeRecommendation rubric sanity', ['llm-judge-recommendati
       `expected >=4 for concrete option-specific reason; got ${good4.reason_substance}: ${good4.reasoning}`,
     ).toBeGreaterThanOrEqual(4);
 
+    // MARKDOWN EMPHASIS: agents sometimes bold the label through "because",
+    // producing "because** the reason". That is still a valid because-clause.
+    const markdownBecause = await judgeRecommendation(buildAUQ(
+      '**Recommendation: Choose B because** client-side composition uses MCP tools that already exist in gstack and avoids any gbrain release dependency for V1.',
+    ));
+    expect(markdownBecause.present).toBe(true);
+    expect(markdownBecause.has_because).toBe(true);
+    expect(markdownBecause.reason_text).toMatch(/^client-side composition/);
+    expect(
+      markdownBecause.reason_substance,
+      `expected >=4 for markdown-emphasis because-clause; got ${markdownBecause.reason_substance}: ${markdownBecause.reasoning}`,
+    ).toBeGreaterThanOrEqual(4);
+
     // SUBSTANCE ~1: boilerplate.
     const bad1 = await judgeRecommendation(buildAUQ(
       'Recommendation: Choose B because it is better.',

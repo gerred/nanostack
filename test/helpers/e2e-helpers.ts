@@ -1,8 +1,7 @@
 /**
  * Shared helpers for E2E test files.
  *
- * Extracted from the monolithic skill-e2e.test.ts to support splitting
- * tests across multiple files by category.
+ * Shared helpers for the split skill-e2e-* test files.
  */
 
 import { describe, test, beforeAll, afterAll, expect } from 'bun:test';
@@ -127,6 +126,48 @@ export function setupBrowseShims(dir: string) {
     `#!/bin/bash\necho "test-project"\n`,
     { mode: 0o755 },
   );
+}
+
+/**
+ * Return the runtime AskUserQuestion format block exactly as a real skill
+ * invocation receives it from gstack-skill-guidance.
+ */
+export function runtimeAskUserQuestionGuidance(skill = 'office-hours', tier = 3): string {
+  if (!/^[a-z0-9-]+$/.test(skill)) {
+    throw new Error(`invalid skill for runtime guidance: ${skill}`);
+  }
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gstack-e2e-auq-guidance-'));
+  try {
+    const setup = [
+      'mkdir -p "$HOME/skills"',
+      'touch "$HOME/skills/.feature-prompted-continuous-checkpoint"',
+      'touch "$HOME/skills/.feature-prompted-model-overlay"',
+      `_EXPLAIN_LEVEL=terse _LAKE_SEEN=yes _TEL_PROMPTED=yes _PROACTIVE_PROMPTED=yes _HAS_ROUTING=yes bin/gstack-skill-guidance --skill ${skill} --skill-root "$HOME/skills" --bin-dir "$PWD/bin" --preamble-tier ${tier}`,
+    ].join('; ');
+    const result = spawnSync('bash', ['-lc', setup], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        HOME: home,
+        GSTACK_HOME: home,
+        GSTACK_STATE_DIR: home,
+      },
+      encoding: 'utf-8',
+      timeout: 10_000,
+    });
+    if (result.status !== 0) {
+      throw new Error(`gstack-skill-guidance failed: ${result.stderr || result.stdout}`);
+    }
+
+    const start = result.stdout.indexOf('AskUserQuestion Format guidance:');
+    const end = result.stdout.indexOf('\nCONFUSION_PROTOCOL guidance:', start);
+    if (start < 0) {
+      throw new Error('gstack-skill-guidance did not emit AskUserQuestion guidance');
+    }
+    return result.stdout.slice(start, end > start ? end : undefined);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 }
 
 /**

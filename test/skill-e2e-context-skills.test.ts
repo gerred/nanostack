@@ -57,6 +57,7 @@ function setupWorkdir(suffix: string): { workDir: string; gstackHome: string; sl
     'gstack-timeline-log', 'gstack-timeline-read', 'gstack-slug',
     'gstack-learnings-log', 'gstack-learnings-search',
     'gstack-update-check', 'gstack-config', 'gstack-repo-mode',
+    'gstack-skill-guidance', 'gstack-paths',
   ]) {
     const src = path.join(ROOT, 'bin', script);
     if (fs.existsSync(src)) {
@@ -64,6 +65,21 @@ function setupWorkdir(suffix: string): { workDir: string; gstackHome: string; sl
       fs.chmodSync(path.join(binDir, script), 0o755);
     }
   }
+
+  const runtimeDir = path.join(workDir, 'runtime');
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, 'runtime', 'context-save-flow.md'),
+    path.join(runtimeDir, 'context-save-flow.md'),
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'runtime', 'context-save-list-flow.md'),
+    path.join(runtimeDir, 'context-save-list-flow.md'),
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'runtime', 'context-restore-flow.md'),
+    path.join(runtimeDir, 'context-restore-flow.md'),
+  );
 
   // Routing CLAUDE.md: explicit instruction to always use the Skill tool.
   fs.writeFileSync(path.join(workDir, 'CLAUDE.md'), `# Project Instructions

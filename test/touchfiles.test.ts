@@ -79,6 +79,8 @@ describe('selectTests', () => {
     const result = selectTests(['plan-ceo-review/SKILL.md'], E2E_TOUCHFILES);
     expect(result.selected).toContain('plan-ceo-review');
     expect(result.selected).toContain('plan-ceo-review-selective');
+    expect(result.selected).toContain('plan-ceo-review-sections');
+    expect(result.selected).toContain('plan-ceo-pre-review-runtime');
     expect(result.selected).toContain('plan-ceo-review-benefits');
     expect(result.selected).toContain('plan-ceo-review-expansion-energy');
     expect(result.selected).toContain('autoplan-core');
@@ -105,8 +107,11 @@ describe('selectTests', () => {
     expect(result.selected).toContain('auto-decide-preserved');
     // v1.27+ gate-tier reviewCount-floor regression for transcript bug
     expect(result.selected).toContain('plan-ceo-finding-floor');
-    expect(result.selected.length).toBe(21);
-    expect(result.skipped.length).toBe(Object.keys(E2E_TOUCHFILES).length - 21);
+    expect(result.selected).toContain('plan-ceo-step0-runtime');
+    expect(result.selected).toContain('plan-ceo-principles-runtime');
+    expect(result.selected).toContain('plan-ceo-output-runtime');
+    expect(result.selected.length).toBe(26);
+    expect(result.skipped.length).toBe(Object.keys(E2E_TOUCHFILES).length - 26);
   });
 
   test('global touchfile triggers ALL tests', () => {

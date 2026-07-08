@@ -5,7 +5,8 @@
  * test coverage gaps: processPayment has happy-path-only tests,
  * refundPayment has no tests at all.
  *
- * Used by: ship-coverage-audit E2E, review-coverage-audit E2E
+ * Used by: ship-coverage-audit, review-coverage-audit, and
+ * plan-eng-coverage-audit E2E tests.
  */
 
 import * as fs from 'fs';

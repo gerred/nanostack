@@ -1,7 +1,7 @@
 /**
  * Tier-2 hardening tests for context-save + context-restore.
  *
- * These exercise the exact bash snippets from the SKILL.md templates,
+ * These exercise the exact bash snippets from the SKILL.md/runtime templates,
  * without spawning claude -p. Free tier, runs in milliseconds.
  *
  * Covers the hardening work from commit 3df8ea86:
@@ -20,9 +20,9 @@ import * as os from 'os';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 
-// The exact sanitize+collision bash used by context-save/SKILL.md Step 4.
-// Kept in sync with context-save/SKILL.md.tmpl. If the template changes
-// this helper out of alignment, the title-sanitize tests fail — intended.
+// The exact sanitize+collision bash used by runtime/context-save-flow.md Step 3.
+// Kept in sync with runtime/context-save-flow.md. If that runtime changes this
+// helper out of alignment, the title-sanitize tests fail — intended.
 const TITLE_BASH = `
 RAW="\${TITLE_RAW:-untitled}"
 TITLE_SLUG=$(printf '%s' "$RAW" | tr '[:upper:]' '[:lower:]' | tr -s ' \\t' '-' | tr -cd 'a-z0-9.-' | cut -c1-60)
@@ -36,7 +36,7 @@ echo "TITLE_SLUG=$TITLE_SLUG"
 echo "FILE=$FILE"
 `;
 
-// The exact find + sort + head used by context-restore/SKILL.md Step 1.
+// The exact find + sort + head used by runtime/context-restore-flow.md Step 1.
 const RESTORE_FIND_BASH = `
 if [ ! -d "$CHECKPOINT_DIR" ]; then
   echo "NO_CHECKPOINTS"

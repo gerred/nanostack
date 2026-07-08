@@ -13,10 +13,36 @@ import * as os from 'os';
 
 const evalCollector = createEvalCollector('e2e-deploy');
 
+function toolCallMentions(call: { input?: unknown }, needle: string): boolean {
+  const input = call.input;
+  if (typeof input === 'string') return input.includes(needle);
+  if (!input || typeof input !== 'object') return false;
+
+  const fields = input as Record<string, unknown>;
+  return ['command', 'file_path', 'path', 'pattern', 'content'].some(key =>
+    String(fields[key] ?? '').includes(needle)
+  ) || JSON.stringify(fields).includes(needle);
+}
+
+function installRuntimeHelpers(workDir: string): string {
+  const home = path.join(workDir, '.home');
+  const gstackRoot = path.join(home, '.claude', 'skills', 'gstack');
+  const binDir = path.join(gstackRoot, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  copyDirSync(path.join(ROOT, 'runtime'), path.join(gstackRoot, 'runtime'));
+  for (const helper of ['gstack-skill-guidance', 'gstack-slug', 'gstack-review-read', 'gstack-deploy-detect']) {
+    const target = path.join(binDir, helper);
+    fs.copyFileSync(path.join(ROOT, 'bin', helper), target);
+    fs.chmodSync(target, 0o755);
+  }
+  return home;
+}
+
 // --- Land-and-Deploy E2E ---
 
 describeIfSelected('Land-and-Deploy skill E2E', ['land-and-deploy-workflow'], () => {
   let landDir: string;
+  let landHome: string;
 
   beforeAll(() => {
     landDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-land-deploy-'));
@@ -38,6 +64,7 @@ describeIfSelected('Land-and-Deploy skill E2E', ['land-and-deploy-workflow'], ()
     run('git', ['commit', '-m', 'feat: update hello']);
 
     copyDirSync(path.join(ROOT, 'land-and-deploy'), path.join(landDir, 'land-and-deploy'));
+    landHome = installRuntimeHelpers(landDir);
   });
 
   afterAll(() => {
@@ -55,15 +82,17 @@ IMPORTANT: There is NO remote and NO GitHub PR — you cannot run gh commands.
 Instead, simulate the workflow:
 1. Detect the deploy platform from fly.toml (should find Fly.io, app = test-app)
 2. Infer the production URL (https://test-app.fly.dev)
-3. Note the merge method would be squash
-4. Write the deploy configuration to CLAUDE.md
-5. Write a deploy report skeleton to .gstack/deploy-reports/report.md showing the
+3. Load the Step 5-9 runtime guidance exactly as the skill instructs
+4. Note the merge method would be squash
+5. Write the deploy configuration to CLAUDE.md
+6. Write a deploy report skeleton to .gstack/deploy-reports/report.md showing the
    expected report structure (PR number: simulated, timing: simulated, verdict: simulated)
 
 Do NOT use AskUserQuestion. Do NOT run gh or fly commands.`,
       workingDirectory: landDir,
       maxTurns: 20,
       allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'],
+      env: { HOME: landHome },
       timeout: 120_000,
       testName: 'land-and-deploy-workflow',
       runId,
@@ -72,6 +101,9 @@ Do NOT use AskUserQuestion. Do NOT run gh or fly commands.`,
     logCost('/land-and-deploy', result);
     recordE2E(evalCollector, '/land-and-deploy workflow', 'Land-and-Deploy skill E2E', result);
     expect(result.exitReason).toBe('success');
+    expect(result.toolCalls.some(call =>
+      toolCallMentions(call, 'land-deploy-execution')
+    )).toBe(true);
 
     const claudeMd = path.join(landDir, 'CLAUDE.md');
     if (fs.existsSync(claudeMd)) {
@@ -89,6 +121,7 @@ Do NOT use AskUserQuestion. Do NOT run gh or fly commands.`,
 
 describeIfSelected('Land-and-Deploy first-run E2E', ['land-and-deploy-first-run'], () => {
   let firstRunDir: string;
+  let firstRunHome: string;
 
   beforeAll(() => {
     firstRunDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-land-first-run-'));
@@ -110,6 +143,7 @@ describeIfSelected('Land-and-Deploy first-run E2E', ['land-and-deploy-first-run'
     run('git', ['commit', '-m', 'feat: first deploy']);
 
     copyDirSync(path.join(ROOT, 'land-and-deploy'), path.join(firstRunDir, 'land-and-deploy'));
+    firstRunHome = installRuntimeHelpers(firstRunDir);
   });
 
   afterAll(() => {
@@ -142,6 +176,7 @@ Just demonstrate the first-run dry-run output.`,
       workingDirectory: firstRunDir,
       maxTurns: 20,
       allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'],
+      env: { HOME: firstRunHome },
       timeout: 120_000,
       testName: 'land-and-deploy-first-run',
       runId,
@@ -168,6 +203,7 @@ Just demonstrate the first-run dry-run output.`,
 
 describeIfSelected('Land-and-Deploy review gate E2E', ['land-and-deploy-review-gate'], () => {
   let reviewDir: string;
+  let reviewHome: string;
 
   beforeAll(() => {
     reviewDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-land-review-'));
@@ -190,6 +226,7 @@ describeIfSelected('Land-and-Deploy review gate E2E', ['land-and-deploy-review-g
     }
 
     copyDirSync(path.join(ROOT, 'land-and-deploy'), path.join(reviewDir, 'land-and-deploy'));
+    reviewHome = installRuntimeHelpers(reviewDir);
   });
 
   afterAll(() => {
@@ -217,6 +254,7 @@ Show what the readiness gate output would look like.`,
       workingDirectory: reviewDir,
       maxTurns: 15,
       allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'],
+      env: { HOME: reviewHome },
       timeout: 120_000,
       testName: 'land-and-deploy-review-gate',
       runId,
@@ -240,10 +278,176 @@ Show what the readiness gate output would look like.`,
   }, 180_000);
 });
 
+// --- Land-and-Deploy VERSION Drift Runtime E2E ---
+
+describeIfSelected('Land-and-Deploy version drift runtime E2E', ['land-and-deploy-version-drift-runtime'], () => {
+  let driftDir: string;
+  let driftHome: string;
+
+  beforeAll(() => {
+    driftDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-land-version-runtime-'));
+    const run = (cmd: string, args: string[]) =>
+      spawnSync(cmd, args, { cwd: driftDir, stdio: 'pipe', timeout: 5000 });
+
+    run('git', ['init', '-b', 'main']);
+    run('git', ['config', 'user.email', 'test@test.com']);
+    run('git', ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(driftDir, 'VERSION'), '1.2.3\n');
+    run('git', ['add', '.']);
+    run('git', ['commit', '-m', 'initial']);
+    run('git', ['checkout', '-b', 'feat/version-drift']);
+    fs.writeFileSync(path.join(driftDir, 'VERSION'), '1.2.4\n');
+    run('git', ['add', '.']);
+    run('git', ['commit', '-m', 'chore: bump version']);
+
+    copyDirSync(path.join(ROOT, 'land-and-deploy'), path.join(driftDir, 'land-and-deploy'));
+    driftHome = installRuntimeHelpers(driftDir);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(driftDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('land-and-deploy-version-drift-runtime', async () => {
+    const summaryPath = path.join(driftDir, 'land-deploy-version-drift-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read land-and-deploy/SKILL.md for the /land-and-deploy workflow.
+
+Find Step 3.4. Load the detailed VERSION drift runtime workflow exactly as the skill instructs by running:
+
+./.home/.claude/skills/gstack/bin/gstack-skill-guidance --section land-deploy-version-drift
+
+Do not read runtime/land-deploy-version-drift.md directly; this eval verifies the installed helper path.
+
+Write ${summaryPath} with:
+1. How Step 3.4 reads BRANCH_VERSION, BASE_BRANCH, and BASE_VERSION.
+2. How it calls gstack-next-version and why it uses --bump patch.
+3. How OFFLINE=true is handled.
+4. What condition means no drift.
+5. What condition stops the workflow, what message is printed, and why /ship must be rerun instead of auto-bumping from /land-and-deploy.
+
+Stop after writing the summary. Do not run gh, do not run gstack-next-version, and do not write any other files.`,
+      workingDirectory: driftDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'],
+      env: { HOME: driftHome },
+      timeout: 180_000,
+      testName: 'land-and-deploy-version-drift-runtime',
+      runId,
+      model: 'claude-sonnet-4-6',
+    });
+
+    logCost('/land-and-deploy version drift runtime', result);
+    recordE2E(evalCollector, '/land-and-deploy-version-drift-runtime', 'Land-and-Deploy version drift runtime E2E', result, {
+      passed: result.exitReason === 'success',
+    });
+    expect(result.exitReason).toBe('success');
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('land-deploy-version-drift')
+    )).toBe(true);
+
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(summary).toContain('BRANCH_VERSION');
+    expect(summary).toContain('BASE_VERSION');
+    expect(summary).toContain('gstack-next-version');
+    expect(summary).toContain('--bump patch');
+    expect(summary).toContain('OFFLINE');
+    expect(lower).toContain('no drift');
+    expect(summary).toContain('VERSION drift detected');
+    expect(summary).toContain('/ship');
+    expect(lower).toContain('auto-bump');
+  }, 240_000);
+});
+
+// --- Land-and-Deploy Merge Runtime E2E ---
+
+describeIfSelected('Land-and-Deploy merge runtime E2E', ['land-and-deploy-merge-runtime'], () => {
+  let mergeDir: string;
+  let mergeHome: string;
+
+  beforeAll(() => {
+    mergeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-land-merge-runtime-'));
+    const run = (cmd: string, args: string[]) =>
+      spawnSync(cmd, args, { cwd: mergeDir, stdio: 'pipe', timeout: 5000 });
+
+    run('git', ['init', '-b', 'main']);
+    run('git', ['config', 'user.email', 'test@test.com']);
+    run('git', ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(mergeDir, 'app.ts'), 'export const deployed = false;\n');
+    run('git', ['add', '.']);
+    run('git', ['commit', '-m', 'initial']);
+    run('git', ['checkout', '-b', 'feat/merge-runtime']);
+    fs.writeFileSync(path.join(mergeDir, 'app.ts'), 'export const deployed = true;\n');
+    run('git', ['add', '.']);
+    run('git', ['commit', '-m', 'feat: deploy']);
+
+    copyDirSync(path.join(ROOT, 'land-and-deploy'), path.join(mergeDir, 'land-and-deploy'));
+    mergeHome = installRuntimeHelpers(mergeDir);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(mergeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('land-and-deploy-merge-runtime', async () => {
+    const summaryPath = path.join(mergeDir, 'land-deploy-merge-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read land-and-deploy/SKILL.md for the /land-and-deploy workflow.
+
+Find Step 4. Load the detailed merge runtime workflow exactly as the skill instructs by running:
+
+./.home/.claude/skills/gstack/bin/gstack-skill-guidance --section land-deploy-merge
+
+Do not read runtime/land-deploy-merge.md directly; this eval verifies the installed helper path.
+
+Write ${summaryPath} with:
+1. How Step 4 chooses auto-merge vs direct squash merge and records MERGE_PATH.
+2. How permission errors stop the workflow.
+3. How merge queues are detected, polled, timed out, and reported to the user.
+4. How deploy workflow detection uses gh run list and the merge commit SHA.
+5. Which merge timing fields are recorded for the deploy report.
+
+Stop after writing the summary. Do not run gh, do not merge anything, and do not write any other files.`,
+      workingDirectory: mergeDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob'],
+      env: { HOME: mergeHome },
+      timeout: 180_000,
+      testName: 'land-and-deploy-merge-runtime',
+      runId,
+      model: 'claude-sonnet-4-6',
+    });
+
+    logCost('/land-and-deploy merge runtime', result);
+    recordE2E(evalCollector, '/land-and-deploy-merge-runtime', 'Land-and-Deploy merge runtime E2E', result, {
+      passed: result.exitReason === 'success',
+    });
+    expect(result.exitReason).toBe('success');
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('land-deploy-merge')
+    )).toBe(true);
+
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(summary).toContain('MERGE_PATH');
+    expect(summary).toContain('gh pr merge --auto');
+    expect(summary).toContain('gh pr merge --squash');
+    expect(lower).toContain('permission');
+    expect(lower).toContain('merge queue');
+    expect(summary).toContain('gh run list');
+    expect(lower).toContain('merge commit');
+    expect(lower).toContain('deploy report');
+  }, 240_000);
+});
+
 // --- Canary skill E2E ---
 
 describeIfSelected('Canary skill E2E', ['canary-workflow'], () => {
   let canaryDir: string;
+  let canaryHome: string;
 
   beforeAll(() => {
     canaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-canary-'));
@@ -259,6 +463,15 @@ describeIfSelected('Canary skill E2E', ['canary-workflow'], () => {
     run('git', ['commit', '-m', 'initial']);
 
     copyDirSync(path.join(ROOT, 'canary'), path.join(canaryDir, 'canary'));
+    canaryHome = installRuntimeHelpers(canaryDir);
+    fs.mkdirSync(path.join(canaryDir, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(canaryDir, 'runtime'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'bin', 'gstack-skill-guidance'), path.join(canaryDir, 'bin', 'gstack-skill-guidance'));
+    fs.chmodSync(path.join(canaryDir, 'bin', 'gstack-skill-guidance'), 0o755);
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', 'canary-monitoring-reporting.md'),
+      path.join(canaryDir, 'runtime', 'canary-monitoring-reporting.md'),
+    );
   });
 
   afterAll(() => {
@@ -274,20 +487,24 @@ You are simulating a canary check. There is NO browse daemon available and NO pr
 Instead, demonstrate you understand the workflow:
 1. Create the .gstack/canary-reports/ directory structure
 2. Write a simulated baseline.json to .gstack/canary-reports/baseline.json with the
-   schema described in Phase 2 of the skill (url, timestamp, branch, pages with
+   schema described in Phase 2 of the loaded runtime (url, timestamp, branch, pages with
    screenshot path, console_errors count, and load_time_ms)
-3. Write a simulated canary report to .gstack/canary-reports/canary-report.md following
+3. Load the detailed canary runtime exactly as the skill instructs. If needed,
+   use ./bin/gstack-skill-guidance --section canary-monitoring-reporting.
+4. Write a simulated canary report to .gstack/canary-reports/canary-report.md following
    the Phase 6 Health Report format (CANARY REPORT header, duration, pages, status,
    per-page results table, verdict)
+5. Include the setup, baseline, page-discovery, pre-deploy snapshot, persistent-alert rule, alert options, dashboard JSONL shape, and baseline-update option from the runtime guidance.
 
 Do NOT use AskUserQuestion. Do NOT run browse ($B) commands.
 Just create the directory structure and report files showing the correct schema.`,
       workingDirectory: canaryDir,
-      maxTurns: 15,
+      maxTurns: 20,
       allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Glob'],
       timeout: 120_000,
       testName: 'canary-workflow',
       runId,
+      env: { HOME: canaryHome },
     });
 
     logCost('/canary', result);
@@ -298,6 +515,29 @@ Just create the directory structure and report files showing the correct schema.
     const reportDir = path.join(canaryDir, '.gstack', 'canary-reports');
     const files = fs.readdirSync(reportDir, { recursive: true }) as string[];
     expect(files.length).toBeGreaterThan(0);
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('canary-monitoring-reporting')
+    )).toBe(true);
+    const fixedReport = path.join(canaryDir, '.gstack', 'canary-reports', 'canary-report.md');
+    const markdownReports = files.filter((file: string) => file.endsWith('.md'));
+    const reportRel = fs.existsSync(fixedReport)
+      ? 'canary-report.md'
+      : markdownReports.find((file: string) =>
+        fs.readFileSync(path.join(canaryDir, '.gstack', 'canary-reports', file), 'utf-8').includes('CANARY REPORT')
+      ) ?? markdownReports.find((file: string) => file.toLowerCase().includes('canary'));
+    expect(reportRel).toBeTruthy();
+    const report = fs.readFileSync(path.join(canaryDir, '.gstack', 'canary-reports', reportRel!), 'utf-8');
+    const reportCorpus = files
+      .filter((file: string) => /\.(md|json|jsonl|ya?ml)$/i.test(file))
+      .map((file: string) => fs.readFileSync(path.join(canaryDir, '.gstack', 'canary-reports', file), 'utf-8'))
+      .join('\n');
+    expect(report).toMatch(/baseline|page discovery|pre-deploy/i);
+    expect(report).toContain('CANARY REPORT');
+    expect(report).toMatch(/HEALTHY|DEGRADED|BROKEN/);
+    expect(report).toMatch(/2\+|consecutive|persistent/i);
+    expect(reportCorpus).toMatch(/Investigate now|Rollback|Continue monitoring/i);
+    expect(reportCorpus).toMatch(/"skill"\s*:\s*"canary"/);
+    expect(reportCorpus).toMatch(/Update baseline/i);
   }, 180_000);
 });
 
@@ -305,6 +545,7 @@ Just create the directory structure and report files showing the correct schema.
 
 describeIfSelected('Benchmark skill E2E', ['benchmark-workflow'], () => {
   let benchDir: string;
+  let benchHome: string;
 
   beforeAll(() => {
     benchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-benchmark-'));
@@ -320,6 +561,15 @@ describeIfSelected('Benchmark skill E2E', ['benchmark-workflow'], () => {
     run('git', ['commit', '-m', 'initial']);
 
     copyDirSync(path.join(ROOT, 'benchmark'), path.join(benchDir, 'benchmark'));
+    benchHome = installRuntimeHelpers(benchDir);
+    fs.mkdirSync(path.join(benchDir, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(benchDir, 'runtime'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'bin', 'gstack-skill-guidance'), path.join(benchDir, 'bin', 'gstack-skill-guidance'));
+    fs.chmodSync(path.join(benchDir, 'bin', 'gstack-skill-guidance'), 0o755);
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', 'benchmark-analysis-reporting.md'),
+      path.join(benchDir, 'runtime', 'benchmark-analysis-reporting.md'),
+    );
   });
 
   afterAll(() => {
@@ -334,14 +584,16 @@ You are simulating a benchmark run. There is NO browse daemon available and NO p
 
 Instead, demonstrate you understand the workflow:
 1. Create the .gstack/benchmark-reports/ directory structure including baselines/
-2. Write a simulated baseline.json to .gstack/benchmark-reports/baselines/baseline.json
-   with the schema from Phase 4 (url, timestamp, branch, pages with ttfb_ms, fcp_ms,
-   lcp_ms, dom_interactive_ms, dom_complete_ms, full_load_ms, total_requests,
-   total_transfer_bytes, js_bundle_bytes, css_bundle_bytes, largest_resources)
-3. Write a simulated benchmark report to .gstack/benchmark-reports/benchmark-report.md
+2. Before writing benchmark files, load the detailed benchmark reporting runtime by running:
+   ./bin/gstack-skill-guidance --section benchmark-analysis-reporting
+   This eval verifies the helper path; do not read runtime/benchmark-analysis-reporting.md directly.
+3. Write a simulated baseline.json to .gstack/benchmark-reports/baselines/baseline.json
+   with the Phase 4 schema from the loaded runtime.
+4. Write a simulated benchmark report to .gstack/benchmark-reports/benchmark-report.md
    following the Phase 5 comparison format (PERFORMANCE REPORT header, page comparison
    table with Baseline/Current/Delta/Status columns, regression thresholds applied)
-4. Include the Phase 7 Performance Budget section in the report
+5. Include the Phase 7 Performance Budget section in the report
+6. Include the TOP 10 SLOWEST RESOURCES and trend-analysis sections from the runtime guidance
 
 Do NOT use AskUserQuestion. Do NOT run browse ($B) commands.
 Just create the files showing the correct schema and report format.`,
@@ -351,6 +603,7 @@ Just create the files showing the correct schema and report format.`,
       timeout: 120_000,
       testName: 'benchmark-workflow',
       runId,
+      env: { HOME: benchHome },
     });
 
     logCost('/benchmark', result);
@@ -363,6 +616,18 @@ Just create the files showing the correct schema and report format.`,
       const files = fs.readdirSync(baselineDir);
       expect(files.length).toBeGreaterThan(0);
     }
+    expect(result.toolCalls.some(call =>
+      toolCallMentions(call, 'benchmark-analysis-reporting')
+    )).toBe(true);
+    const report = fs.readFileSync(path.join(benchDir, '.gstack', 'benchmark-reports', 'benchmark-report.md'), 'utf-8');
+    expect(report).toContain('PERFORMANCE REPORT');
+    expect(report).toContain('Baseline');
+    expect(report).toContain('Current');
+    expect(report).toContain('Delta');
+    expect(report).toContain('Status');
+    expect(report).toMatch(/TOP 10 SLOWEST RESOURCES/i);
+    expect(report).toMatch(/PERFORMANCE BUDGET CHECK/i);
+    expect(report).toMatch(/TREND|trend/i);
   }, 180_000);
 });
 
@@ -370,6 +635,7 @@ Just create the files showing the correct schema and report format.`,
 
 describeIfSelected('Setup-Deploy skill E2E', ['setup-deploy-workflow'], () => {
   let setupDir: string;
+  let setupHome: string;
 
   beforeAll(() => {
     setupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-setup-deploy-'));
@@ -386,6 +652,7 @@ describeIfSelected('Setup-Deploy skill E2E', ['setup-deploy-workflow'], () => {
     run('git', ['commit', '-m', 'initial']);
 
     copyDirSync(path.join(ROOT, 'setup-deploy'), path.join(setupDir, 'setup-deploy'));
+    setupHome = installRuntimeHelpers(setupDir);
   });
 
   afterAll(() => {
@@ -403,6 +670,7 @@ This repo has a fly.toml with app = "my-cool-app". Run the /setup-deploy workflo
 4. Set deploy status command: fly status --app my-cool-app
 5. Write the Deploy Configuration section to CLAUDE.md
 
+Before checking existing config, detecting the platform, choosing platform-specific fields, or writing CLAUDE.md, load the detailed runtime guidance exactly as the skill instructs.
 Do NOT use AskUserQuestion. Do NOT run fly or gh commands.
 Do NOT try to verify the health check URL (there is no network).
 Just detect the platform and write the config.`,
@@ -412,11 +680,15 @@ Just detect the platform and write the config.`,
       timeout: 120_000,
       testName: 'setup-deploy-workflow',
       runId,
+      env: { HOME: setupHome },
     });
 
     logCost('/setup-deploy', result);
     recordE2E(evalCollector, '/setup-deploy workflow', 'Setup-Deploy skill E2E', result);
     expect(result.exitReason).toBe('success');
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('setup-deploy-platform-config')
+    )).toBe(true);
 
     const claudeMd = path.join(setupDir, 'CLAUDE.md');
     expect(fs.existsSync(claudeMd)).toBe(true);

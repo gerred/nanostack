@@ -53,10 +53,10 @@ const describeCodex = SKIP ? describe.skip : describe;
 // --- Touchfiles ---
 
 const CODEX_FORMAT_TOUCHFILES: Record<string, string[]> = {
-  'codex-plan-ceo-format-mode':      ['.agents/skills/gstack-plan-ceo-review/**', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
-  'codex-plan-ceo-format-approach':  ['.agents/skills/gstack-plan-ceo-review/**', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
-  'codex-plan-eng-format-coverage':  ['.agents/skills/gstack-plan-eng-review/**', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
-  'codex-plan-eng-format-kind':      ['.agents/skills/gstack-plan-eng-review/**', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
+  'codex-plan-ceo-format-mode':      ['.agents/skills/gstack-plan-ceo-review/**', 'bin/gstack-skill-guidance', 'scripts/resolvers/preamble/generate-runtime-guidance.ts', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'runtime/ask-user-question-format.md', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
+  'codex-plan-ceo-format-approach':  ['.agents/skills/gstack-plan-ceo-review/**', 'bin/gstack-skill-guidance', 'scripts/resolvers/preamble/generate-runtime-guidance.ts', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'runtime/ask-user-question-format.md', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
+  'codex-plan-eng-format-coverage':  ['.agents/skills/gstack-plan-eng-review/**', 'bin/gstack-skill-guidance', 'scripts/resolvers/preamble/generate-runtime-guidance.ts', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'runtime/ask-user-question-format.md', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
+  'codex-plan-eng-format-kind':      ['.agents/skills/gstack-plan-eng-review/**', 'bin/gstack-skill-guidance', 'scripts/resolvers/preamble/generate-runtime-guidance.ts', 'scripts/resolvers/preamble/generate-ask-user-format.ts', 'runtime/ask-user-question-format.md', 'scripts/resolvers/preamble/generate-completeness-section.ts', 'model-overlays/gpt.md', 'model-overlays/gpt-5.4.md'],
 };
 
 let selectedTests: string[] | null = null;

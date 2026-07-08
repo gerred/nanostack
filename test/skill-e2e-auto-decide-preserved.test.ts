@@ -20,7 +20,8 @@
  *   - tmpDir as GSTACK_HOME (isolated state, doesn't touch the user's
  *     real ~/.gstack)
  *   - question_tuning=true in the tmp config
- *   - preference for plan-ceo-review-mode → never-ask (source: plan-tune)
+ *   - preferences for plan-ceo-review-target and plan-ceo-review-mode → never-ask
+ *     (source: plan-tune)
  *
  * Spawn:
  *   claude --permission-mode plan --disallowedTools AskUserQuestion
@@ -74,23 +75,26 @@ describeE2E('AUTO_DECIDE opt-in preserved under Conductor flags (periodic)', () 
       // gstack-slug emits `eval`-able shell exports like `SLUG=garrytan-gstack`.
       const slug = (slugRes.stdout.match(/SLUG=([^\s;]+)/)?.[1] ?? 'unknown').replace(/['"]/g, '');
 
-      // 3. Write the preference: plan-ceo-review-mode → never-ask. The
-      //    'plan-tune' source bypasses the inline-user origin gate.
+      // 3. Write preferences for both gates the no-target harness can hit:
+      //    target selection first, then mode selection. The 'plan-tune'
+      //    source bypasses the inline-user origin gate.
       const prefBin = path.join(ROOT, 'bin', 'gstack-question-preference');
-      const writeRes = spawnSync(
-        prefBin,
-        ['--write', JSON.stringify({
-          question_id: 'plan-ceo-review-mode',
-          preference: 'never-ask',
-          source: 'plan-tune',
-        })],
-        {
-          env: { ...process.env, GSTACK_HOME: tmpHome },
-          encoding: 'utf-8',
-        },
-      );
-      if (writeRes.status !== 0) {
-        throw new Error(`gstack-question-preference --write failed: ${writeRes.stderr || writeRes.stdout}`);
+      for (const question_id of ['plan-ceo-review-target', 'plan-ceo-review-mode']) {
+        const writeRes = spawnSync(
+          prefBin,
+          ['--write', JSON.stringify({
+            question_id,
+            preference: 'never-ask',
+            source: 'plan-tune',
+          })],
+          {
+            env: { ...process.env, GSTACK_HOME: tmpHome },
+            encoding: 'utf-8',
+          },
+        );
+        if (writeRes.status !== 0) {
+          throw new Error(`gstack-question-preference --write ${question_id} failed: ${writeRes.stderr || writeRes.stdout}`);
+        }
       }
 
       // Sanity: the preference file landed where we expect.

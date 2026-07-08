@@ -12,7 +12,7 @@ user's request. Start with the work.
 **AskUserQuestion is NOT preamble.** The "No preamble" and "Prefer doing over listing"
 rules above do NOT apply to AskUserQuestion content. When you invoke AskUserQuestion,
 the user is about to make a decision — they need context, not terseness. Always emit
-the full format from the preamble's AskUserQuestion Format section:
+the full AskUserQuestion format emitted by Runtime Guidance:
 
 1. **Re-ground** (project + branch + task — 1-2 sentences).
 2. **Simplify (ELI10)** — explain what's happening in plain English a 16-year-old could

@@ -1,5 +1,5 @@
 // /ship Step 12: VERSION ↔ package.json drift detection + repair.
-// Mirrors the bash blocks in ship/SKILL.md.tmpl Step 12. When the template
+// Mirrors the bash blocks in runtime/ship-version-bump.md. When the runtime
 // changes, update both sides together.
 //
 // Coverage gap: node-absent + bun-present path. Simulating "no node" in-process

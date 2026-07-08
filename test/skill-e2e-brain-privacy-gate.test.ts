@@ -1,9 +1,9 @@
 /**
- * Privacy-gate E2E (periodic tier, paid).
+ * Artifacts-sync privacy-gate E2E (periodic tier, paid).
  *
- * The gbrain-sync preamble block instructs the model to fire a one-time
+ * The artifacts-sync preamble helper instructs the model to fire a one-time
  * AskUserQuestion when:
- *   - `BRAIN_SYNC: off` in the preamble echo (sync mode not on)
+ *   - `ARTIFACTS_SYNC: off` in the preamble echo (sync mode not on)
  *   - config `artifacts_sync_mode_prompted` is "false"
  *   - gbrain is detected on the host (binary on PATH or `gbrain doctor`
  *     --fast --json succeeds)
@@ -16,8 +16,8 @@
  *
  * Cost: ~$0.30-$0.50 per run. Periodic tier (EVALS=1 EVALS_TIER=periodic).
  *
- * See scripts/resolvers/preamble/generate-brain-sync-block.ts for the
- * prose contract this test locks in.
+ * See bin/gstack-preamble-artifacts-sync for the prose contract this test
+ * locks in.
  */
 
 import { describe, test, expect } from 'bun:test';
@@ -29,7 +29,7 @@ import { runAgentSdkTest, passThroughNonAskUserQuestion, resolveClaudeBinary } f
 const shouldRun = !!process.env.EVALS && process.env.EVALS_TIER === 'periodic';
 const describeE2E = shouldRun ? describe : describe.skip;
 
-describeE2E('gbrain-sync privacy gate fires once via preamble', () => {
+describeE2E('artifacts-sync privacy gate fires once via preamble', () => {
   test('gstack skill preamble fires the 3-option AskUserQuestion when gbrain is detected', async () => {
     // Stage a fresh GSTACK_HOME with artifacts_sync_mode_prompted=false.
     const gstackHome = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-gate-gstack-'));

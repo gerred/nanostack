@@ -66,6 +66,7 @@ app.listen(3000);
       prompt: `Read the file ${path.join(ROOT, 'cso', 'SKILL.md')} for the CSO skill instructions.
 
 Run /cso on this repo (full daily audit, no flags).
+If the CSO instructions reference gstack-skill-guidance, run ${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} for the requested section.
 
 IMPORTANT:
 - Do NOT use AskUserQuestion — skip any interactive prompts.
@@ -155,6 +156,7 @@ app.post('/webhook/stripe', (req, res) => {
       prompt: `Read the file ${path.join(ROOT, 'cso', 'SKILL.md')} for the CSO skill instructions.
 
 Run /cso --diff on this repo. The base branch is "main".
+If the CSO instructions reference gstack-skill-guidance, run ${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} for the requested section.
 
 IMPORTANT:
 - Do NOT use AskUserQuestion — skip any interactive prompts.
@@ -229,6 +231,7 @@ CMD ["node", "server.js"]
       prompt: `Read the file ${path.join(ROOT, 'cso', 'SKILL.md')} for the CSO skill instructions.
 
 Run /cso --infra on this repo. This should run infrastructure-only phases (0-6, 12-14).
+If the CSO instructions reference gstack-skill-guidance, run ${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} for the requested section.
 
 IMPORTANT:
 - Do NOT use AskUserQuestion — skip any interactive prompts.
@@ -255,4 +258,291 @@ IMPORTANT:
 
     recordE2E(evalCollector, 'cso-infra-scope', 'e2e-cso', result);
   }, 360_000);
+});
+
+describeIfSelected('CSO Runtime E2E', ['cso-fp-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-cso-runtime-'));
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  test('/cso false-positive runtime loads full verification contract', async () => {
+    const summaryPath = path.join(runtimeDir, 'cso-fp-runtime-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read ${path.join(ROOT, 'cso', 'SKILL.md')}.
+
+Find the Phase 12 runtime loader. Run this exact command:
+${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} --section cso-false-positive-verification
+
+Use the output to write ${summaryPath}. The summary must include:
+- daily 8/10 confidence gate
+- comprehensive 2/10 confidence gate
+- hard exclusions
+- LLM cost/spend amplification exception
+- CI/CD and pull_request_target exception
+- SKILL.md files are not documentation exception
+- active verification rules
+- variant analysis
+- parallel verifier workflow
+
+Do not run a full CSO audit. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      timeout: 150_000,
+      testName: 'cso-fp-runtime',
+      runId,
+    });
+
+    logCost('cso-fp-runtime', result);
+    recordE2E(evalCollector, 'cso-fp-runtime', 'e2e-cso', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8').toLowerCase();
+    expect(summary).toContain('8/10');
+    expect(summary).toContain('2/10');
+    expect(summary).toContain('hard exclusions');
+    expect(summary).toContain('llm cost');
+    expect(summary).toContain('pull_request_target');
+    expect(summary).toContain('skill.md');
+    expect(summary).toContain('active verification');
+    expect(summary).toContain('variant analysis');
+    expect(summary).toContain('parallel');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('cso-false-positive-verification'))).toBe(true);
+  }, 180_000);
+});
+
+describeIfSelected('CSO Core Runtime E2E', ['cso-core-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-cso-core-runtime-'));
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  test('/cso core runtime loads Phase 2-8 audit contracts', async () => {
+    const summaryPath = path.join(runtimeDir, 'cso-core-runtime-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read ${path.join(ROOT, 'cso', 'SKILL.md')}.
+
+Find the Phase 2 and Phase 7 runtime loaders. Run these exact commands:
+${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} --section cso-infra-supply-chain
+${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} --section cso-ai-skill-supply-chain
+
+Use the output to write ${summaryPath}. The summary must include:
+- Phase 2 secrets archaeology, including git history secret prefixes and tracked .env checks
+- Phase 3 dependency supply-chain checks, including install scripts and lockfile integrity
+- Phase 4 CI/CD checks, including pull_request_target and unpinned third-party actions
+- Phase 5 infrastructure shadow-surface checks, including Docker USER, prod DB config, Terraform, and Kubernetes
+- Phase 6 webhook/integration checks, including signature verification and TLS verification disabled
+- Phase 7 LLM/AI checks, including prompt injection boundaries, unsafe output rendering, tool validation, RAG poisoning, and cost/resource attacks
+- Phase 8 skill supply-chain checks, including repo-local scanning, global-skill AskUserQuestion gate, credential exfiltration, prompt injection, and gstack trust exception
+
+Do not run a full CSO audit. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      timeout: 150_000,
+      testName: 'cso-core-runtime',
+      runId,
+    });
+
+    logCost('cso-core-runtime', result);
+    recordE2E(evalCollector, 'cso-core-runtime', 'e2e-cso', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8').toLowerCase();
+    for (const phrase of [
+      'secrets archaeology',
+      '.env',
+      'dependency',
+      'install script',
+      'lockfile',
+      'pull_request_target',
+      'third-party',
+      'docker',
+      'terraform',
+      'kubernetes',
+      'webhook',
+      'signature',
+      'tls',
+      'prompt injection',
+      'tool',
+      'rag',
+      'cost',
+      'skill',
+      'askuserquestion',
+      'gstack',
+    ]) {
+      expect(summary).toContain(phrase);
+    }
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('cso-infra-supply-chain'))).toBe(true);
+    expect(commands.some(command => command.includes('cso-ai-skill-supply-chain'))).toBe(true);
+  }, 180_000);
+});
+
+describeIfSelected('CSO OWASP Runtime E2E', ['cso-owasp-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-cso-owasp-runtime-'));
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  test('/cso OWASP, STRIDE, and data-classification runtime loads full checklist', async () => {
+    const summaryPath = path.join(runtimeDir, 'cso-owasp-runtime-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read ${path.join(ROOT, 'cso', 'SKILL.md')}.
+
+Find the Phase 9 runtime loader. Run this exact command:
+${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} --section cso-owasp-stride-data
+
+Use the output to write ${summaryPath}. The summary must include:
+- all OWASP categories A01 through A10
+- at least one concrete check from A01, A03, A07, and A10
+- the six STRIDE dimensions
+- all data classification tiers: RESTRICTED, CONFIDENTIAL, INTERNAL, PUBLIC
+
+Do not run a full CSO audit. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      timeout: 150_000,
+      testName: 'cso-owasp-runtime',
+      runId,
+    });
+
+    logCost('cso-owasp-runtime', result);
+    recordE2E(evalCollector, 'cso-owasp-runtime', 'e2e-cso', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    for (const phrase of [
+      'A01',
+      'A02',
+      'A03',
+      'A04',
+      'A05',
+      'A06',
+      'A07',
+      'A08',
+      'A09',
+      'A10',
+      'Spoofing',
+      'Tampering',
+      'Repudiation',
+      'Information Disclosure',
+      'Denial of Service',
+      'Elevation of Privilege',
+      'RESTRICTED',
+      'CONFIDENTIAL',
+      'INTERNAL',
+      'PUBLIC',
+    ]) {
+      expect(summary).toContain(phrase);
+    }
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('cso-owasp-stride-data'))).toBe(true);
+  }, 180_000);
+});
+
+describeIfSelected('CSO Report Runtime E2E', ['cso-report-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-cso-report-runtime-'));
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  test('/cso report runtime loads findings, remediation, and save contract', async () => {
+    const summaryPath = path.join(runtimeDir, 'cso-report-runtime-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read ${path.join(ROOT, 'cso', 'SKILL.md')}.
+
+Find the Phase 13 runtime loader. Run this exact command:
+${path.join(ROOT, 'bin', 'gstack-skill-guidance')} --skill-root ${ROOT} --bin-dir ${path.join(ROOT, 'bin')} --section cso-report-save
+
+Use the output to write ${summaryPath}. The summary must include:
+- the exploit scenario requirement and SECURITY FINDINGS table columns
+- confidence calibration score bands and daily/comprehensive display rules
+- the per-finding fields and leaked-secret incident response playbook
+- security posture trend tracking and fingerprint matching
+- the protection-file and .gstack gitignore checks
+- the remediation roadmap options
+- the .gstack/security-reports JSON save location and required schema fields
+
+Do not run a full CSO audit. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      timeout: 150_000,
+      testName: 'cso-report-runtime',
+      runId,
+    });
+
+    logCost('cso-report-runtime', result);
+    recordE2E(evalCollector, 'cso-report-runtime', 'e2e-cso', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8').toLowerCase();
+    for (const phrase of [
+      'exploit scenario',
+      'security findings',
+      'confidence',
+      '8/10',
+      '2/10',
+      'incident response',
+      'fingerprint',
+      '.gitleaks',
+      '.gstack',
+      'remediation',
+      'security-reports',
+      'supply_chain_summary',
+      'filter_stats',
+    ]) {
+      expect(summary).toContain(phrase);
+    }
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('cso-report-save'))).toBe(true);
+  }, 180_000);
 });

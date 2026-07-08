@@ -18,7 +18,14 @@ import * as path from 'path';
 import type { Host, TemplateContext } from './resolvers/types';
 import { HOST_PATHS } from './resolvers/types';
 import { RESOLVERS } from './resolvers/index';
-import { externalSkillName, extractHookSafetyProse as _extractHookSafetyProse, extractNameAndDescription as _extractNameAndDescription, condenseOpenAIShortDescription as _condenseOpenAIShortDescription, generateOpenAIYaml as _generateOpenAIYaml } from './resolvers/codex-helpers';
+import { renderCommandReference } from './resolvers/browse';
+import {
+  condenseOpenAIShortDescription,
+  externalSkillName,
+  extractHookSafetyProse,
+  extractNameAndDescription,
+  generateOpenAIYaml,
+} from './resolvers/codex-helpers';
 import { generatePlanCompletionAuditShip, generatePlanCompletionAuditReview, generatePlanVerificationExec } from './resolvers/review';
 import { ALL_HOST_CONFIGS, ALL_HOST_NAMES, resolveHostArg, getHostConfig } from '../hosts/index';
 import type { HostConfig } from './host-config';
@@ -62,58 +69,6 @@ const MODEL_ARG_VAL: Model = (() => {
 // HostPaths, HOST_PATHS, and TemplateContext imported from ./resolvers/types (line 7-8)
 // Design constants (AI_SLOP_BLACKLIST, OPENAI_HARD_REJECTIONS, OPENAI_LITMUS_CHECKS)
 // live in ./resolvers/constants and are consumed by resolvers directly.
-
-// ─── External Host Helpers ───────────────────────────────────
-
-// Re-export local copy for use in this file (matches codex-helpers.ts)
-// Accepts optional frontmatter name to support directory/invocation name divergence
-function externalSkillName(skillDir: string, frontmatterName?: string): string {
-  // Root skill (skillDir === '' or '.') always maps to 'gstack' regardless of frontmatter
-  if (skillDir === '.' || skillDir === '') return 'gstack';
-  // Use frontmatter name when it differs from directory name (e.g., run-tests/ with name: test)
-  const baseName = frontmatterName && frontmatterName !== skillDir ? frontmatterName : skillDir;
-  // Don't double-prefix: gstack-upgrade → gstack-upgrade (not gstack-gstack-upgrade)
-  if (baseName.startsWith('gstack-')) return baseName;
-  return `gstack-${baseName}`;
-}
-
-function extractNameAndDescription(content: string): { name: string; description: string } {
-  const fmStart = content.indexOf('---\n');
-  if (fmStart !== 0) return { name: '', description: '' };
-  const fmEnd = content.indexOf('\n---', fmStart + 4);
-  if (fmEnd === -1) return { name: '', description: '' };
-
-  const frontmatter = content.slice(fmStart + 4, fmEnd);
-  const nameMatch = frontmatter.match(/^name:\s*(.+)$/m);
-  const name = nameMatch ? nameMatch[1].trim() : '';
-
-  let description = '';
-  const lines = frontmatter.split('\n');
-  let inDescription = false;
-  const descLines: string[] = [];
-  for (const line of lines) {
-    if (line.match(/^description:\s*\|?\s*$/)) {
-      inDescription = true;
-      continue;
-    }
-    if (line.match(/^description:\s*\S/)) {
-      description = line.replace(/^description:\s*/, '').trim();
-      break;
-    }
-    if (inDescription) {
-      if (line === '' || line.match(/^\s/)) {
-        descLines.push(line.replace(/^  /, ''));
-      } else {
-        break;
-      }
-    }
-  }
-  if (descLines.length > 0) {
-    description = descLines.join('\n').trim();
-  }
-
-  return { name, description };
-}
 
 // ─── Voice Trigger Processing ────────────────────────────────
 
@@ -171,29 +126,6 @@ function processVoiceTriggers(content: string): string {
 
 // Export for testing
 export { extractVoiceTriggers, processVoiceTriggers };
-
-const OPENAI_SHORT_DESCRIPTION_LIMIT = 120;
-
-function condenseOpenAIShortDescription(description: string): string {
-  const firstParagraph = description.split(/\n\s*\n/)[0] || description;
-  const collapsed = firstParagraph.replace(/\s+/g, ' ').trim();
-  if (collapsed.length <= OPENAI_SHORT_DESCRIPTION_LIMIT) return collapsed;
-
-  const truncated = collapsed.slice(0, OPENAI_SHORT_DESCRIPTION_LIMIT - 3);
-  const lastSpace = truncated.lastIndexOf(' ');
-  const safe = lastSpace > 40 ? truncated.slice(0, lastSpace) : truncated;
-  return `${safe}...`;
-}
-
-function generateOpenAIYaml(displayName: string, shortDescription: string): string {
-  return `interface:
-  display_name: ${JSON.stringify(displayName)}
-  short_description: ${JSON.stringify(shortDescription)}
-  default_prompt: ${JSON.stringify(`Use ${displayName} for this task.`)}
-policy:
-  allow_implicit_invocation: true
-`;
-}
 
 /**
  * Transform frontmatter for external hosts.
@@ -295,43 +227,42 @@ function transformFrontmatter(content: string, host: Host): string {
   return newFm + body;
 }
 
-/**
- * Extract hook descriptions from frontmatter for inline safety prose.
- * Returns a description of what the hooks do, or null if no hooks.
- */
-function extractHookSafetyProse(tmplContent: string): string | null {
-  if (!tmplContent.match(/^hooks:/m)) return null;
-
-  // Parse the hook matchers to build a human-readable safety description
-  const matchers: string[] = [];
-  const matcherRegex = /matcher:\s*"(\w+)"/g;
-  let m;
-  while ((m = matcherRegex.exec(tmplContent)) !== null) {
-    if (!matchers.includes(m[1])) matchers.push(m[1]);
-  }
-
-  if (matchers.length === 0) return null;
-
-  // Build safety prose based on what tools are hooked
-  const toolDescriptions: Record<string, string> = {
-    Bash: 'check bash commands for destructive operations (rm -rf, DROP TABLE, force-push, git reset --hard, etc.) before execution',
-    Edit: 'verify file edits are within the allowed scope boundary before applying',
-    Write: 'verify file writes are within the allowed scope boundary before applying',
-  };
-
-  const safetyChecks = matchers
-    .map(t => toolDescriptions[t] || `check ${t} operations for safety`)
-    .join(', and ');
-
-  return `> **Safety Advisory:** This skill includes safety checks that ${safetyChecks}. When using this skill, always pause and verify before executing potentially destructive operations. If uncertain about a command's safety, ask the user for confirmation before proceeding.`;
-}
-
 // ─── External Host Config (now derived from hosts/*.ts) ──────
 // EXTERNAL_HOST_CONFIG replaced by getHostConfig() from hosts/index.ts
 
 // ─── Template Processing ────────────────────────────────────
 
-const GENERATED_HEADER = `<!-- AUTO-GENERATED from {{SOURCE}} — do not edit directly -->\n<!-- Regenerate: bun run gen:skill-docs -->\n`;
+const GENERATED_HEADER = `<!-- GENERATED from {{SOURCE}}; edit template; regenerate with bun run gen:skill-docs -->\n`;
+const GENERATED_RUNTIME_HEADER = `<!-- GENERATED from browse/src/commands.ts; regenerate with bun run gen:skill-docs -->\n`;
+
+function syncGeneratedRuntimeFiles(): boolean {
+  let hasChanges = false;
+  const generated = [
+    {
+      relPath: path.join('runtime', 'browse-command-reference.md'),
+      content: `${GENERATED_RUNTIME_HEADER}# Browse Command Reference\n\n${renderCommandReference()}\n`,
+    },
+  ];
+
+  for (const file of generated) {
+    const outputPath = path.join(ROOT, file.relPath);
+    const existing = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf-8') : '';
+    if (DRY_RUN) {
+      if (existing !== file.content) {
+        console.log(`STALE: ${file.relPath}`);
+        hasChanges = true;
+      } else {
+        console.log(`FRESH: ${file.relPath}`);
+      }
+    } else {
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, file.content);
+      console.log(`GENERATED: ${file.relPath}`);
+    }
+  }
+
+  return hasChanges;
+}
 
 /**
  * Process external host output: routing, frontmatter, path rewrites, metadata.
@@ -391,7 +322,7 @@ function processExternalHost(
   }
 
   // Config-driven: generate metadata (e.g., openai.yaml for Codex)
-  if (hostConfig.generation.generateMetadata && !symlinkLoop) {
+  if (hostConfig.generation.generateMetadata && !symlinkLoop && !DRY_RUN) {
     const agentsDir = path.join(outputDir, 'agents');
     fs.mkdirSync(agentsDir, { recursive: true });
     const shortDescription = condenseOpenAIShortDescription(extractedDescription);
@@ -478,7 +409,7 @@ function processTemplate(tmplPath: string, host: Host = 'claude'): { outputPath:
   const fmEnd = content.indexOf('---', content.indexOf('---') + 3);
   if (fmEnd !== -1) {
     const insertAt = content.indexOf('\n', fmEnd) + 1;
-    content = content.slice(0, insertAt) + header + content.slice(insertAt);
+    content = content.slice(0, insertAt) + header + content.slice(insertAt).replace(/^\n/, '');
   } else {
     content = header + content;
   }
@@ -495,6 +426,11 @@ function findTemplates(): string[] {
 const ALL_HOSTS: Host[] = ALL_HOST_NAMES as Host[];
 const hostsToRun: Host[] = HOST_ARG_VAL === 'all' ? ALL_HOSTS : [HOST];
 const failures: { host: string; error: Error }[] = [];
+const runtimeHasChanges = syncGeneratedRuntimeFiles();
+if (DRY_RUN && runtimeHasChanges) {
+  console.error('\nGenerated runtime files are stale. Run: bun run gen:skill-docs');
+  process.exit(1);
+}
 
 for (const currentHost of hostsToRun) {
   HOST = currentHost;

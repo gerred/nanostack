@@ -22,27 +22,23 @@ export function generateInvokeSkill(ctx: TemplateContext, args?: string[]): stri
 
   const DEFAULT_SKIPS = [
     'Preamble (run first)',
-    'AskUserQuestion Format',
     'Completeness Principle — Boil the Lake',
     'Search Before Building',
     'Contributor Mode',
-    'Completion Status Protocol',
-    'Telemetry (run last)',
+    'Completion / Learning / Telemetry',
     'Step 0: Detect platform and base branch',
     'Review Readiness Dashboard',
     'Plan File Review Report',
     'Prerequisite Skill Offer',
-    'Plan Status Footer',
   ];
 
-  const allSkips = [...DEFAULT_SKIPS, ...extraSkips];
+  const allSkips = [...DEFAULT_SKIPS, ...extraSkips].join(', ');
 
-  return `Read the \`/${skillName}\` skill file at \`${ctx.paths.skillRoot}/${skillName}/SKILL.md\` using the Read tool.
+  return `Load \`/${skillName}\` inline invocation guidance:
 
-**If unreadable:** Skip with "Could not load /${skillName} — skipping." and continue.
+\`\`\`bash
+${ctx.paths.binDir}/gstack-skill-guidance -x invoke-skill-inline -c ${skillName} 2>/dev/null || echo "INVOKE_SKILL_INLINE_ERROR"
+\`\`\`
 
-Follow its instructions from top to bottom, **skipping these sections** (already handled by the parent skill):
-${allSkips.map(s => `- ${s}`).join('\n')}
-
-Execute every other section at full depth. When the loaded skill's instructions are complete, continue with the next step below.`;
+Skip parent-handled sections: ${allSkips}.`;
 }

@@ -36,7 +36,7 @@ Any non-zero exit code from gbrain commands should be treated as a transient fai
   return base;
 }
 
-export function generateGBrainSaveResults(ctx: TemplateContext): string {
+export function generateGBrainSaveResults(ctx: TemplateContext, args?: string[]): string {
   const skillSaveMap: Record<string, string> = {
     'office-hours': 'Save the design document as a brain page:\n```bash\ngbrain put_page --title "Office Hours: <project name>" --tags "design-doc,<project-slug>" <<\'EOF\'\n<design doc content in markdown>\nEOF\n```',
     'investigate': 'Save the root cause analysis as a brain page:\n```bash\ngbrain put_page --title "Investigation: <issue summary>" --tags "investigation,<affected-files>" <<\'EOF\'\n<investigation findings in markdown>\nEOF\n```',
@@ -50,7 +50,9 @@ export function generateGBrainSaveResults(ctx: TemplateContext): string {
 
   const saveInstruction = skillSaveMap[ctx.skillName] || 'Save the skill output as a brain page if the results are worth preserving:\n```bash\ngbrain put_page --title "<descriptive title>" --tags "<relevant,tags>" <<\'EOF\'\n<content in markdown>\nEOF\n```';
 
-  return `## Save Results to Brain
+  const leadingBreak = args?.includes('leading-break') ? '\n\n' : '';
+
+  return `${leadingBreak}## Save Results to Brain
 
 After completing this skill, persist the results to your brain for future reference:
 

@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# gstack-skill-start — runtime start preamble for generated skills.
+#
+# Emits shell code meant to be sourced:
+#   source <(gstack-skill-start -s qa -m claude)
+#
+# Runtime side effects stay here instead of being duplicated into every
+# generated SKILL.md file.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GSTACK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+STATE_DIR="${GSTACK_HOME:-${GSTACK_STATE_DIR:-$HOME/.gstack}}"
+ANALYTICS_DIR="$STATE_DIR/analytics"
+
+SKILL="unknown"
+MODEL="claude"
+BRAIN_HEALTH="false"
+PREAMBLE_TIER=4
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s|--skill) SKILL="${2:-unknown}"; shift 2 ;;
+    -m|--model) MODEL="${2:-none}"; shift 2 ;;
+    -t|--preamble-tier) PREAMBLE_TIER="${2:-$PREAMBLE_TIER}"; shift 2 ;;
+    -b|--brain-health) BRAIN_HEALTH="true"; shift ;;
+    *) shift ;;
+  esac
+done
+
+shell_quote() {
+  printf "'"
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+  printf "'"
+}
+
+emit_export() {
+  printf 'export %s=%s\n' "$1" "$(shell_quote "$2")"
+}
+
+emit_echo() {
+  printf 'printf '"'"'%%s\\n'"'"' %s\n' "$(shell_quote "$1")"
+}
+
+emit_multiline_echo() {
+  [ -n "${1:-}" ] || return 0
+  while IFS= read -r line; do
+    emit_echo "$line"
+  done <<< "$1"
+}
+
+append_context_line() {
+  if [ -z "${CONTEXT_OUTPUT:-}" ]; then
+    CONTEXT_OUTPUT="$1"
+  else
+    CONTEXT_OUTPUT="$CONTEXT_OUTPUT
+$1"
+  fi
+}
+
+cfg() {
+  "$SCRIPT_DIR/gstack-config" get "$1" 2>/dev/null || true
+}
+
+json_safe() {
+  printf '%s' "$1" | tr -d '"\\
+	' | head -c 200
+}
+
+mkdir -p "$STATE_DIR/sessions" "$ANALYTICS_DIR" 2>/dev/null || true
+touch "$STATE_DIR/sessions/$PPID" 2>/dev/null || true
+SESSIONS=$(find "$STATE_DIR/sessions" -mmin -120 -type f 2>/dev/null | wc -l | tr -d ' ')
+find "$STATE_DIR/sessions" -mmin +120 -type f -exec rm {} + 2>/dev/null || true
+
+UPD=$("$SCRIPT_DIR/gstack-update-check" 2>/dev/null || true)
+PROACTIVE=$(cfg proactive)
+PROACTIVE="${PROACTIVE:-true}"
+PROACTIVE_PROMPTED=$([ -f "$STATE_DIR/.proactive-prompted" ] && echo "yes" || echo "no")
+BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
+SKILL_PREFIX=$(cfg skill_prefix)
+SKILL_PREFIX="${SKILL_PREFIX:-false}"
+
+REPO_MODE="unknown"
+REPO_MODE_SCRIPT=$("$SCRIPT_DIR/gstack-repo-mode" 2>/dev/null || true)
+[ -n "$REPO_MODE_SCRIPT" ] && eval "$REPO_MODE_SCRIPT" 2>/dev/null || true
+REPO_MODE="${REPO_MODE:-unknown}"
+
+LAKE_SEEN=$([ -f "$STATE_DIR/.completeness-intro-seen" ] && echo "yes" || echo "no")
+WRITING_STYLE_PENDING=$([ -f "$STATE_DIR/.writing-style-prompt-pending" ] && echo "yes" || echo "no")
+TEL=$(cfg telemetry)
+TEL_PROMPTED=$([ -f "$STATE_DIR/.telemetry-prompted" ] && echo "yes" || echo "no")
+TEL_START=$(date +%s)
+SESSION_ID="$$-$(date +%s)"
+EXPLAIN_LEVEL=$(cfg explain_level)
+EXPLAIN_LEVEL="${EXPLAIN_LEVEL:-default}"
+if [ "$EXPLAIN_LEVEL" != "default" ] && [ "$EXPLAIN_LEVEL" != "terse" ]; then
+  EXPLAIN_LEVEL="default"
+fi
+QUESTION_TUNING=$(cfg question_tuning)
+QUESTION_TUNING="${QUESTION_TUNING:-false}"
+
+SLUG="unknown"
+SLUG_SCRIPT=$("$SCRIPT_DIR/gstack-slug" 2>/dev/null || true)
+[ -n "$SLUG_SCRIPT" ] && eval "$SLUG_SCRIPT" 2>/dev/null || true
+SLUG="${SLUG:-unknown}"
+
+if [ "${TEL:-}" != "off" ]; then
+  REPO_NAME=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null || echo "unknown")
+  printf '{"skill":"%s","ts":"%s","repo":"%s"}\n' \
+    "$(json_safe "$SKILL")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_safe "$REPO_NAME")" \
+    >> "$ANALYTICS_DIR/skill-usage.jsonl" 2>/dev/null || true
+fi
+
+while IFS= read -r PF; do
+  [ -f "$PF" ] || continue
+  if [ "${TEL:-}" != "off" ] && [ -x "$SCRIPT_DIR/gstack-telemetry-log" ]; then
+    "$SCRIPT_DIR/gstack-telemetry-log" --event-type skill_run --skill _pending_finalize --outcome unknown --session-id "$SESSION_ID" 2>/dev/null || true
+  fi
+  rm -f "$PF" 2>/dev/null || true
+  break
+done < <(find "$ANALYTICS_DIR" -maxdepth 1 -name '.pending-*' 2>/dev/null)
+
+if [ "${TEL:-}" != "off" ]; then
+  VERSION=$(cat "$GSTACK_DIR/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "unknown")
+  printf '{"skill":"%s","ts":"%s","session_id":"%s","gstack_version":"%s","start_epoch":%s}\n' \
+    "$(json_safe "$SKILL")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(json_safe "$SESSION_ID")" "$(json_safe "$VERSION")" "$TEL_START" \
+    > "$ANALYTICS_DIR/.pending-$SESSION_ID" 2>/dev/null || true
+fi
+
+LEARN_OUTPUT="LEARNINGS: 0"
+LEARN_FILE="$STATE_DIR/projects/$SLUG/learnings.jsonl"
+if [ -f "$LEARN_FILE" ]; then
+  LEARN_COUNT=$(wc -l < "$LEARN_FILE" 2>/dev/null | tr -d ' ')
+  LEARN_OUTPUT="LEARNINGS: $LEARN_COUNT entries loaded"
+  if [ "$LEARN_COUNT" -gt 5 ] 2>/dev/null; then
+    SEARCH_OUT=$("$SCRIPT_DIR/gstack-learnings-search" --limit 3 2>/dev/null || true)
+    [ -n "$SEARCH_OUT" ] && LEARN_OUTPUT="$LEARN_OUTPUT
+$SEARCH_OUT"
+  fi
+fi
+
+CONTEXT_OUTPUT=""
+CONTEXT_RECOVERY="none"
+PROJECT_DIR="$STATE_DIR/projects/$SLUG"
+if [ "${PREAMBLE_TIER:-4}" -ge 2 ] 2>/dev/null && [ -d "$PROJECT_DIR" ]; then
+  CONTEXT_RECOVERY="shown"
+  append_context_line "--- RECENT ARTIFACTS ---"
+
+  CONTEXT_FILES=()
+  for CONTEXT_DIR in "$PROJECT_DIR/ceo-plans" "$PROJECT_DIR/checkpoints"; do
+    [ -d "$CONTEXT_DIR" ] || continue
+    while IFS= read -r -d '' CONTEXT_FILE; do
+      CONTEXT_FILES+=("$CONTEXT_FILE")
+    done < <(find "$CONTEXT_DIR" -type f -name "*.md" -print0 2>/dev/null)
+  done
+  if [ "${#CONTEXT_FILES[@]}" -gt 0 ]; then
+    while IFS= read -r CONTEXT_RECENT_FILE; do
+      [ -n "$CONTEXT_RECENT_FILE" ] && append_context_line "$CONTEXT_RECENT_FILE"
+    done < <(ls -t "${CONTEXT_FILES[@]}" 2>/dev/null | head -3)
+  fi
+
+  [ -f "$PROJECT_DIR/${BRANCH}-reviews.jsonl" ] && append_context_line "REVIEWS: $(wc -l < "$PROJECT_DIR/${BRANCH}-reviews.jsonl" 2>/dev/null | tr -d ' ') entries"
+  if [ -f "$PROJECT_DIR/timeline.jsonl" ]; then
+    while IFS= read -r CONTEXT_TIMELINE_LINE; do
+      [ -n "$CONTEXT_TIMELINE_LINE" ] && append_context_line "$CONTEXT_TIMELINE_LINE"
+    done < <(tail -5 "$PROJECT_DIR/timeline.jsonl" 2>/dev/null)
+
+    LAST_SESSION=$(grep "\"branch\":\"${BRANCH}\"" "$PROJECT_DIR/timeline.jsonl" 2>/dev/null | grep '"event":"completed"' | tail -1)
+    [ -n "$LAST_SESSION" ] && append_context_line "LAST_SESSION: $LAST_SESSION"
+    RECENT_SKILLS=$(grep "\"branch\":\"${BRANCH}\"" "$PROJECT_DIR/timeline.jsonl" 2>/dev/null | grep '"event":"completed"' | tail -3 | grep -o '"skill":"[^"]*"' | sed 's/"skill":"//;s/"//' | tr '\n' ',')
+    [ -n "$RECENT_SKILLS" ] && append_context_line "RECENT_PATTERN: $RECENT_SKILLS"
+  fi
+
+  LATEST_CHECKPOINT=""
+  CHECKPOINT_DIR="$PROJECT_DIR/checkpoints"
+  if [ -d "$CHECKPOINT_DIR" ]; then
+    CHECKPOINT_FILES=()
+    while IFS= read -r -d '' CHECKPOINT_FILE; do
+      CHECKPOINT_FILES+=("$CHECKPOINT_FILE")
+    done < <(find "$CHECKPOINT_DIR" -name "*.md" -type f -print0 2>/dev/null)
+    if [ "${#CHECKPOINT_FILES[@]}" -gt 0 ]; then
+      LATEST_CHECKPOINT=$(ls -t "${CHECKPOINT_FILES[@]}" 2>/dev/null | head -1)
+    fi
+  fi
+  [ -n "$LATEST_CHECKPOINT" ] && append_context_line "LATEST_CHECKPOINT: $LATEST_CHECKPOINT"
+  append_context_line "--- END ARTIFACTS ---"
+fi
+
+"$SCRIPT_DIR/gstack-timeline-log" '{"skill":"'"$(json_safe "$SKILL")"'","event":"started","branch":"'"$(json_safe "$BRANCH")"'","session":"'"$(json_safe "$SESSION_ID")"'"}' 2>/dev/null &
+
+HAS_ROUTING="no"
+if [ -f CLAUDE.md ] && grep -q "## Skill routing" CLAUDE.md 2>/dev/null; then
+  HAS_ROUTING="yes"
+fi
+ROUTING_DECLINED=$(cfg routing_declined)
+ROUTING_DECLINED="${ROUTING_DECLINED:-false}"
+
+VENDORED="no"
+if [ -d ".claude/skills/gstack" ] && [ ! -L ".claude/skills/gstack" ]; then
+  if [ -f ".claude/skills/gstack/VERSION" ] || [ -d ".claude/skills/gstack/.git" ]; then
+    VENDORED="yes"
+  fi
+fi
+
+CHECKPOINT_MODE=$(cfg checkpoint_mode)
+CHECKPOINT_MODE="${CHECKPOINT_MODE:-explicit}"
+CHECKPOINT_PUSH=$(cfg checkpoint_push)
+CHECKPOINT_PUSH="${CHECKPOINT_PUSH:-false}"
+
+BRAIN_OUTPUT=""
+BRAIN_HEALTH_SCORE=""
+if [ "$BRAIN_HEALTH" = "true" ] && command -v gbrain >/dev/null 2>&1; then
+  BRAIN_JSON=$(gbrain doctor --fast --json 2>/dev/null || echo '{}')
+  BRAIN_SCORE=$(echo "$BRAIN_JSON" | grep -o '"health_score":[0-9]*' | cut -d: -f2)
+  BRAIN_FAILS=$(echo "$BRAIN_JSON" | grep -o '"status":"fail"' | wc -l | tr -d ' ')
+  BRAIN_WARNS=$(echo "$BRAIN_JSON" | grep -o '"status":"warn"' | wc -l | tr -d ' ')
+  BRAIN_OUTPUT="BRAIN_HEALTH: ${BRAIN_SCORE:-unknown} (${BRAIN_FAILS:-0} failures, ${BRAIN_WARNS:-0} warnings)"
+  if [ "${BRAIN_SCORE:-100}" -lt 50 ] 2>/dev/null; then
+    BRAIN_DETAILS=$(echo "$BRAIN_JSON" | grep -o '"name":"[^"]*","status":"[^"]*","message":"[^"]*"' || true)
+    [ -n "$BRAIN_DETAILS" ] && BRAIN_OUTPUT="$BRAIN_OUTPUT
+$BRAIN_DETAILS"
+  fi
+  BRAIN_HEALTH_SCORE="${BRAIN_SCORE:-}"
+fi
+
+ARTIFACTS_SYNC_OUTPUT=$("$SCRIPT_DIR/gstack-preamble-artifacts-sync" 2>/dev/null || echo "ARTIFACTS_SYNC: off")
+
+emit_export _UPD "$UPD"
+emit_export _SESSIONS "$SESSIONS"
+emit_export _PROACTIVE "$PROACTIVE"
+emit_export _PROACTIVE_PROMPTED "$PROACTIVE_PROMPTED"
+emit_export _BRANCH "$BRANCH"
+emit_export _SKILL_PREFIX "$SKILL_PREFIX"
+emit_export REPO_MODE "$REPO_MODE"
+emit_export _LAKE_SEEN "$LAKE_SEEN"
+emit_export WRITING_STYLE_PENDING "$WRITING_STYLE_PENDING"
+emit_export _TEL "$TEL"
+emit_export _TEL_PROMPTED "$TEL_PROMPTED"
+emit_export _TEL_START "$TEL_START"
+emit_export _SESSION_ID "$SESSION_ID"
+emit_export _EXPLAIN_LEVEL "$EXPLAIN_LEVEL"
+emit_export _QUESTION_TUNING "$QUESTION_TUNING"
+emit_export SLUG "$SLUG"
+emit_export _CONTEXT_RECOVERY "$CONTEXT_RECOVERY"
+emit_export _HAS_ROUTING "$HAS_ROUTING"
+emit_export _ROUTING_DECLINED "$ROUTING_DECLINED"
+emit_export _VENDORED "$VENDORED"
+emit_export _CHECKPOINT_MODE "$CHECKPOINT_MODE"
+emit_export _CHECKPOINT_PUSH "$CHECKPOINT_PUSH"
+emit_export _BRAIN_HEALTH_SCORE "$BRAIN_HEALTH_SCORE"
+emit_export _MODEL_OVERLAY "$MODEL"
+
+[ -n "$UPD" ] && emit_multiline_echo "$UPD"
+emit_echo "BRANCH: $BRANCH"
+emit_echo 'PLAN_MODE: Safe ops: `$B`, `$D`, `codex exec/review`, `~/.gstack/`, plan-file writes, artifact `open`. Invoked skill starts Step 0 and owns flow. AskUserQuestion ends turn; if unavailable write `## Decisions to confirm` with D<N>/options/recommendation then ExitPlanMode, or stop `BLOCKED — AskUserQuestion unavailable` with no plan file. At STOP stop; ExitPlanMode only for fallback/completion/cancel. Run `PLAN MODE EXCEPTION — ALWAYS RUN`.'
+emit_echo "PROACTIVE: $PROACTIVE"
+emit_echo "PROACTIVE_PROMPTED: $PROACTIVE_PROMPTED"
+emit_echo "SKILL_PREFIX: $SKILL_PREFIX"
+emit_echo "REPO_MODE: $REPO_MODE"
+emit_echo "LAKE_INTRO: $LAKE_SEEN"
+emit_echo "WRITING_STYLE_PENDING: $WRITING_STYLE_PENDING"
+emit_echo "TELEMETRY: ${TEL:-off}"
+emit_echo "TEL_PROMPTED: $TEL_PROMPTED"
+emit_echo "EXPLAIN_LEVEL: $EXPLAIN_LEVEL"
+emit_echo "QUESTION_TUNING: $QUESTION_TUNING"
+emit_multiline_echo "$LEARN_OUTPUT"
+emit_multiline_echo "$CONTEXT_OUTPUT"
+emit_echo "HAS_ROUTING: $HAS_ROUTING"
+emit_echo "ROUTING_DECLINED: $ROUTING_DECLINED"
+emit_echo "VENDORED_GSTACK: $VENDORED"
+emit_echo "MODEL_OVERLAY: $MODEL"
+emit_echo "CHECKPOINT_MODE: $CHECKPOINT_MODE"
+emit_echo "CHECKPOINT_PUSH: $CHECKPOINT_PUSH"
+[ -n "${OPENCLAW_SESSION:-}" ] && emit_echo "SPAWNED_SESSION: true"
+emit_multiline_echo "$BRAIN_OUTPUT"
+emit_multiline_echo "$ARTIFACTS_SYNC_OUTPUT"
+emit_echo "ARTIFACTS_SYNC_RULE: follow ARTIFACTS_SYNC_ACTION lines exactly; otherwise continue."

@@ -6,6 +6,7 @@
 import { describe, test, expect } from 'bun:test';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { validateHostConfig, validateAllConfigs, type HostConfig } from '../scripts/host-config';
 import {
   ALL_HOST_CONFIGS,
@@ -350,6 +351,9 @@ describe('host-config-export.ts CLI', () => {
     expect(exitCode).toBe(0);
     const lines = stdout.split('\n');
     expect(lines).toContain('bin');
+    expect(lines).toContain('runtime');
+    expect(lines).toContain('model-overlays');
+    expect(lines).toContain('scripts/jargon-list.json');
     expect(lines).toContain('ETHOS.md');
     expect(lines).toContain('review/checklist.md');
   });
@@ -359,6 +363,9 @@ describe('host-config-export.ts CLI', () => {
     expect(exitCode).toBe(0);
     const lines = stdout.split('\n');
     expect(lines).toContain('bin');
+    expect(lines).toContain('runtime');
+    expect(lines).toContain('model-overlays');
+    expect(lines).toContain('scripts/jargon-list.json');
     expect(lines).toContain('browse/dist');
     expect(lines).toContain('browse/bin');
     expect(lines).toContain('review/design-checklist.md');
@@ -392,20 +399,28 @@ describe('host-config-export.ts CLI', () => {
 describe('golden-file regression', () => {
   const GOLDEN_DIR = path.join(ROOT, 'test', 'fixtures', 'golden');
 
+  function readGolden(name: string): string {
+    const gzPath = path.join(GOLDEN_DIR, `${name}.gz`);
+    if (fs.existsSync(gzPath)) {
+      return zlib.gunzipSync(fs.readFileSync(gzPath)).toString('utf8');
+    }
+    return fs.readFileSync(path.join(GOLDEN_DIR, name), 'utf-8');
+  }
+
   test('Claude ship skill matches golden baseline', () => {
-    const golden = fs.readFileSync(path.join(GOLDEN_DIR, 'claude-ship-SKILL.md'), 'utf-8');
+    const golden = readGolden('claude-ship-SKILL.md');
     const current = fs.readFileSync(path.join(ROOT, 'ship', 'SKILL.md'), 'utf-8');
     expect(current).toBe(golden);
   });
 
   test('Codex ship skill matches golden baseline', () => {
-    const golden = fs.readFileSync(path.join(GOLDEN_DIR, 'codex-ship-SKILL.md'), 'utf-8');
+    const golden = readGolden('codex-ship-SKILL.md');
     const current = fs.readFileSync(path.join(ROOT, '.agents', 'skills', 'gstack-ship', 'SKILL.md'), 'utf-8');
     expect(current).toBe(golden);
   });
 
   test('Factory ship skill matches golden baseline', () => {
-    const golden = fs.readFileSync(path.join(GOLDEN_DIR, 'factory-ship-SKILL.md'), 'utf-8');
+    const golden = readGolden('factory-ship-SKILL.md');
     const current = fs.readFileSync(path.join(ROOT, '.factory', 'skills', 'gstack-ship', 'SKILL.md'), 'utf-8');
     expect(current).toBe(golden);
   });
@@ -532,6 +547,9 @@ describe('host config correctness', () => {
     for (const config of ALL_HOST_CONFIGS) {
       expect(config.runtimeRoot.globalSymlinks.length).toBeGreaterThan(0);
       expect(config.runtimeRoot.globalSymlinks).toContain('bin');
+      expect(config.runtimeRoot.globalSymlinks).toContain('runtime');
+      expect(config.runtimeRoot.globalSymlinks).toContain('model-overlays');
+      expect(config.runtimeRoot.globalSymlinks).toContain('scripts/jargon-list.json');
       expect(config.runtimeRoot.globalSymlinks).toContain('ETHOS.md');
     }
   });

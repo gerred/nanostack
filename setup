@@ -540,7 +540,7 @@ create_agents_sidecar() {
   mkdir -p "$agents_gstack"
 
   # Sidecar directories that skills reference at runtime
-  for asset in bin browse review qa; do
+  for asset in bin runtime model-overlays browse review qa; do
     local src="$SOURCE_GSTACK_DIR/$asset"
     local dst="$agents_gstack/$asset"
     if [ -d "$src" ] || [ -f "$src" ]; then
@@ -560,6 +560,10 @@ create_agents_sidecar() {
       fi
     fi
   done
+  if [ -f "$SOURCE_GSTACK_DIR/scripts/jargon-list.json" ]; then
+    mkdir -p "$agents_gstack/scripts"
+    ln -snf "$SOURCE_GSTACK_DIR/scripts/jargon-list.json" "$agents_gstack/scripts/jargon-list.json"
+  fi
 }
 
 # ─── Helper: create a minimal ~/.codex/skills/gstack runtime root ───────────
@@ -579,13 +583,22 @@ create_codex_runtime_root() {
     rm -rf "$codex_gstack"
   fi
 
-  mkdir -p "$codex_gstack" "$codex_gstack/browse" "$codex_gstack/gstack-upgrade" "$codex_gstack/review"
+  mkdir -p "$codex_gstack" "$codex_gstack/browse" "$codex_gstack/gstack-upgrade" "$codex_gstack/review" "$codex_gstack/scripts"
 
   if [ -f "$agents_dir/gstack/SKILL.md" ]; then
     ln -snf "$agents_dir/gstack/SKILL.md" "$codex_gstack/SKILL.md"
   fi
   if [ -d "$gstack_dir/bin" ]; then
     ln -snf "$gstack_dir/bin" "$codex_gstack/bin"
+  fi
+  if [ -d "$gstack_dir/runtime" ]; then
+    ln -snf "$gstack_dir/runtime" "$codex_gstack/runtime"
+  fi
+  if [ -d "$gstack_dir/model-overlays" ]; then
+    ln -snf "$gstack_dir/model-overlays" "$codex_gstack/model-overlays"
+  fi
+  if [ -f "$gstack_dir/scripts/jargon-list.json" ]; then
+    ln -snf "$gstack_dir/scripts/jargon-list.json" "$codex_gstack/scripts/jargon-list.json"
   fi
   if [ -d "$gstack_dir/browse/dist" ]; then
     ln -snf "$gstack_dir/browse/dist" "$codex_gstack/browse/dist"
@@ -619,13 +632,22 @@ create_factory_runtime_root() {
     rm -rf "$factory_gstack"
   fi
 
-  mkdir -p "$factory_gstack" "$factory_gstack/browse" "$factory_gstack/gstack-upgrade" "$factory_gstack/review"
+  mkdir -p "$factory_gstack" "$factory_gstack/browse" "$factory_gstack/gstack-upgrade" "$factory_gstack/review" "$factory_gstack/scripts"
 
   if [ -f "$factory_dir/gstack/SKILL.md" ]; then
     ln -snf "$factory_dir/gstack/SKILL.md" "$factory_gstack/SKILL.md"
   fi
   if [ -d "$gstack_dir/bin" ]; then
     ln -snf "$gstack_dir/bin" "$factory_gstack/bin"
+  fi
+  if [ -d "$gstack_dir/runtime" ]; then
+    ln -snf "$gstack_dir/runtime" "$factory_gstack/runtime"
+  fi
+  if [ -d "$gstack_dir/model-overlays" ]; then
+    ln -snf "$gstack_dir/model-overlays" "$factory_gstack/model-overlays"
+  fi
+  if [ -f "$gstack_dir/scripts/jargon-list.json" ]; then
+    ln -snf "$gstack_dir/scripts/jargon-list.json" "$factory_gstack/scripts/jargon-list.json"
   fi
   if [ -d "$gstack_dir/browse/dist" ]; then
     ln -snf "$gstack_dir/browse/dist" "$factory_gstack/browse/dist"
@@ -657,13 +679,22 @@ create_opencode_runtime_root() {
     rm -rf "$opencode_gstack"
   fi
 
-  mkdir -p "$opencode_gstack" "$opencode_gstack/browse" "$opencode_gstack/design" "$opencode_gstack/gstack-upgrade" "$opencode_gstack/review" "$opencode_gstack/qa" "$opencode_gstack/plan-devex-review"
+  mkdir -p "$opencode_gstack" "$opencode_gstack/browse" "$opencode_gstack/design" "$opencode_gstack/gstack-upgrade" "$opencode_gstack/review" "$opencode_gstack/qa" "$opencode_gstack/plan-devex-review" "$opencode_gstack/scripts"
 
   if [ -f "$opencode_dir/gstack/SKILL.md" ]; then
     ln -snf "$opencode_dir/gstack/SKILL.md" "$opencode_gstack/SKILL.md"
   fi
   if [ -d "$gstack_dir/bin" ]; then
     ln -snf "$gstack_dir/bin" "$opencode_gstack/bin"
+  fi
+  if [ -d "$gstack_dir/runtime" ]; then
+    ln -snf "$gstack_dir/runtime" "$opencode_gstack/runtime"
+  fi
+  if [ -d "$gstack_dir/model-overlays" ]; then
+    ln -snf "$gstack_dir/model-overlays" "$opencode_gstack/model-overlays"
+  fi
+  if [ -f "$gstack_dir/scripts/jargon-list.json" ]; then
+    ln -snf "$gstack_dir/scripts/jargon-list.json" "$opencode_gstack/scripts/jargon-list.json"
   fi
   if [ -d "$gstack_dir/browse/dist" ]; then
     ln -snf "$gstack_dir/browse/dist" "$opencode_gstack/browse/dist"
@@ -902,8 +933,11 @@ if [ "$INSTALL_KIRO" -eq 1 ]; then
   KIRO_GSTACK="$KIRO_SKILLS/gstack"
   # Remove old whole-dir symlink from previous installs
   [ -L "$KIRO_GSTACK" ] && rm -f "$KIRO_GSTACK"
-  mkdir -p "$KIRO_GSTACK" "$KIRO_GSTACK/browse" "$KIRO_GSTACK/gstack-upgrade" "$KIRO_GSTACK/review"
+  mkdir -p "$KIRO_GSTACK" "$KIRO_GSTACK/browse" "$KIRO_GSTACK/gstack-upgrade" "$KIRO_GSTACK/review" "$KIRO_GSTACK/scripts"
   ln -snf "$SOURCE_GSTACK_DIR/bin" "$KIRO_GSTACK/bin"
+  [ -d "$SOURCE_GSTACK_DIR/runtime" ] && ln -snf "$SOURCE_GSTACK_DIR/runtime" "$KIRO_GSTACK/runtime"
+  [ -d "$SOURCE_GSTACK_DIR/model-overlays" ] && ln -snf "$SOURCE_GSTACK_DIR/model-overlays" "$KIRO_GSTACK/model-overlays"
+  [ -f "$SOURCE_GSTACK_DIR/scripts/jargon-list.json" ] && ln -snf "$SOURCE_GSTACK_DIR/scripts/jargon-list.json" "$KIRO_GSTACK/scripts/jargon-list.json"
   ln -snf "$SOURCE_GSTACK_DIR/browse/dist" "$KIRO_GSTACK/browse/dist"
   ln -snf "$SOURCE_GSTACK_DIR/browse/bin" "$KIRO_GSTACK/browse/bin"
   # ETHOS.md — referenced by "Search Before Building" in all skill preambles

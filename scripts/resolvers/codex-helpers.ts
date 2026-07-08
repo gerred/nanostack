@@ -62,11 +62,12 @@ policy:
 }
 
 /** Compute skill name for external hosts (Codex, Factory, etc.) */
-export function externalSkillName(skillDir: string): string {
+export function externalSkillName(skillDir: string, frontmatterName?: string): string {
   if (skillDir === '.' || skillDir === '') return 'gstack';
+  const baseName = frontmatterName && frontmatterName !== skillDir ? frontmatterName : skillDir;
   // Don't double-prefix: gstack-upgrade → gstack-upgrade (not gstack-gstack-upgrade)
-  if (skillDir.startsWith('gstack-')) return skillDir;
-  return `gstack-${skillDir}`;
+  if (baseName.startsWith('gstack-')) return baseName;
+  return `gstack-${baseName}`;
 }
 
 /**

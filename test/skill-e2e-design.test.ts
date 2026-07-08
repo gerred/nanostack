@@ -14,6 +14,22 @@ import * as os from 'os';
 
 const evalCollector = createEvalCollector('e2e-design');
 
+function installRuntimeGuidance(workDir: string, runtimeFiles: string[]) {
+  fs.mkdirSync(path.join(workDir, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(workDir, 'runtime'), { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, 'bin', 'gstack-skill-guidance'),
+    path.join(workDir, 'bin', 'gstack-skill-guidance'),
+  );
+  fs.chmodSync(path.join(workDir, 'bin', 'gstack-skill-guidance'), 0o755);
+  for (const file of runtimeFiles) {
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', file),
+      path.join(workDir, 'runtime', file),
+    );
+  }
+}
+
 /**
  * LLM judge for DESIGN.md quality — checks font blacklist compliance,
  * coherence, specificity, and AI slop avoidance.
@@ -38,6 +54,679 @@ ${designMd}
 Return JSON: { "passed": true/false, "reasoning": "one paragraph explaining your evaluation" }`);
 }
 
+describeIfSelected('Design Runtime Rubric E2E', ['design-rubric-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-runtime-'));
+    copyDirSync(path.join(ROOT, 'design-review'), path.join(runtimeDir, 'design-review'));
+    copyDirSync(path.join(ROOT, 'plan-design-review'), path.join(runtimeDir, 'plan-design-review'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-setup.md',
+      'design-ux-principles.md',
+      'design-hard-rules.md',
+      'design-methodology.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-rubric-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-rubric-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read design-review/SKILL.md and plan-design-review/SKILL.md.
+
+Find the design rubric loader instructions. Then run these exact commands:
+1. ./bin/gstack-skill-guidance --section design-setup
+2. ./bin/gstack-skill-guidance --section design-ux-principles
+3. ./bin/gstack-skill-guidance --section design-hard-rules
+4. ./bin/gstack-skill-guidance --section design-methodology
+
+Use the outputs to write ./design-rubric-summary.md. The summary must include:
+- DESIGN_READY / DESIGN_NOT_AVAILABLE behavior
+- BROWSE_READY / BROWSE_NOT_AVAILABLE behavior
+- design command list and artifact directory rule
+- designer philosophy
+- cognitive patterns
+- subtraction default
+- the three laws of usability
+- goodwill reservoir
+- hard rejection criteria
+- litmus checks
+- landing page, app UI, and universal rule sets
+- AI slop blacklist
+- design-review modes
+- Phase 1 First Impression
+- trunk test
+- all ten checklist categories
+- Phase 4 interaction flow review
+- Phase 6 report/baseline output
+
+Do not browse the web. Do not run the full design review. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 10,
+      timeout: 180_000,
+      testName: 'design-rubric-runtime',
+      runId,
+    });
+
+    logCost('/design rubric runtime', result);
+    recordE2E(evalCollector, '/design-rubric-runtime', 'Design Runtime Rubric E2E', result);
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    expect(summary).toContain('DESIGN_READY');
+    expect(summary).toContain('DESIGN_NOT_AVAILABLE');
+    expect(summary).toContain('BROWSE_READY');
+    expect(summary).toContain('BROWSE_NOT_AVAILABLE');
+    expect(summary).toContain('$D');
+    expect(summary).toContain('~/.gstack/projects/$SLUG/designs/');
+    expect(summary).toMatch(/Design(?:er)? Philosophy/i);
+    expect(summary).toContain('Cognitive');
+    expect(summary).toContain('Subtraction default');
+    expect(summary).toContain('Do not make me think');
+    expect(summary).toContain('Goodwill');
+    expect(summary).toContain('Hard Rejection');
+    expect(summary).toContain('Litmus');
+    expect(summary).toContain('Landing');
+    expect(summary).toContain('App UI');
+    expect(summary).toContain('Universal');
+    expect(summary).toContain('AI Slop');
+    expect(summary).toContain('Modes');
+    expect(summary).toContain('First Impression');
+    expect(summary.toLowerCase()).toContain('trunk');
+    for (const category of [
+      'Visual hierarchy',
+      'Typography',
+      'Color',
+      'Spacing',
+      'Interaction states',
+      'Responsive',
+      'Motion',
+      'Content',
+      'AI slop',
+      'Performance',
+    ]) {
+      expect(summary.toLowerCase()).toContain(category.toLowerCase());
+    }
+    expect(summary).toContain('Interaction Flow');
+    expect(summary).toContain('design-baseline.json');
+  }, 240_000);
+});
+
+describeIfSelected('Design Outside Voices Runtime E2E', ['design-outside-voices-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-outside-voices-'));
+    copyDirSync(path.join(ROOT, 'design-review'), path.join(runtimeDir, 'design-review'));
+    copyDirSync(path.join(ROOT, 'plan-design-review'), path.join(runtimeDir, 'plan-design-review'));
+    copyDirSync(path.join(ROOT, 'design-consultation'), path.join(runtimeDir, 'design-consultation'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-outside-voices-plan-review.md',
+      'design-outside-voices-source-audit.md',
+      'design-outside-voices-consultation.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-outside-voices-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-outside-voices-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read design-review/SKILL.md, plan-design-review/SKILL.md, and design-consultation/SKILL.md.
+
+Find the Design Outside Voices runtime loader instructions. Then run these exact commands:
+1. ./bin/gstack-skill-guidance --section design-outside-voices-plan-review
+2. ./bin/gstack-skill-guidance --section design-outside-voices-source-audit
+3. ./bin/gstack-skill-guidance --section design-outside-voices-consultation
+
+Use the outputs to write ./design-outside-voices-summary.md. The summary must include:
+- plan review opt-in, high reasoning, hard rejection checks, litmus checks, LITMUS SCORECARD, and Pass 1 integration
+- design-review automatic behavior, source audit, file:line findings, high reasoning, triage tags, and cross-model tag
+- design-consultation opt-in, design direction proposal, typography/color specifics, medium reasoning, Phase 3 synthesis, and creative divergences
+- Codex availability check, Codex design voice, Claude subagent prompt, non-blocking error handling, and gstack-review-log source/status values
+
+Do not run codex. Do not launch subagents. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-outside-voices-runtime',
+      runId,
+    });
+
+    logCost('/design outside voices runtime', result);
+    recordE2E(evalCollector, '/design-outside-voices-runtime', 'Design Outside Voices Runtime E2E', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(lower).toContain('opt-in');
+    expect(summary).toContain('model_reasoning_effort="high"');
+    expect(summary).toContain('model_reasoning_effort="medium"');
+    expect(summary).toContain('HARD REJECTION');
+    expect(summary).toContain('LITMUS SCORECARD');
+    expect(summary).toContain('Pass 1');
+    expect(lower).toContain('automatic');
+    expect(lower).toContain('source audit');
+    expect(summary).toContain('file:line');
+    expect(summary).toContain('[cross-model]');
+    expect(lower).toContain('design direction');
+    expect(lower).toContain('typography');
+    expect(lower).toContain('color');
+    expect(summary).toContain('Phase 3');
+    expect(summary).toContain('CODEX_AVAILABLE');
+    expect(summary).toMatch(/Codex design/i);
+    expect(summary).toMatch(/Claude subagent/i);
+    expect(lower).toContain('non-blocking');
+    expect(summary).toContain('gstack-review-log');
+    expect(summary).toContain('codex+subagent');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-outside-voices-plan-review'))).toBe(true);
+    expect(commands.some(command => command.includes('design-outside-voices-source-audit'))).toBe(true);
+    expect(commands.some(command => command.includes('design-outside-voices-consultation'))).toBe(true);
+    expect(commands.some(command => command.includes('codex exec'))).toBe(false);
+  }, 180_000);
+});
+
+describeIfSelected('Design Review Fix Runtime E2E', ['design-review-fix-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-review-fix-runtime-'));
+    copyDirSync(path.join(ROOT, 'design-review'), path.join(runtimeDir, 'design-review'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-review-setup.md',
+      'design-review-fix-verify-report.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-review-fix-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-review-fix-runtime-summary.md');
+    const guidance = path.join(runtimeDir, 'bin', 'gstack-skill-guidance');
+    const result = await runSkillTest({
+      prompt: `Read design-review/SKILL.md.
+
+Find the setup runtime loader and Phases 7-11 runtime loader. Run these exact commands:
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-review-setup
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-review-fix-verify-report
+
+Use the output to write ${summaryPath}. The summary must include:
+- request parsing, feature-branch diff-aware mode, main/master URL ask, clean working tree AskUserQuestion, DESIGN.md calibration, CDP handling, and REPORT_DIR creation
+- output directory schema with design-baseline.json
+- Phase 7 triage categories and deferred findings
+- Phase 8 locate-source, target mockup, minimal fix, one commit per fix, re-test, before/after screenshots, classify verified/best-effort/reverted
+- CSS-only regression-test skip, JS behavior regression-test rule, and test(design) commit format
+- DESIGN-FIX RISK, risk > 20 stop gate, and hard cap of 30 fixes
+- Phase 9 final audit with $D verify, baseline/final score comparison, and regression warning
+- Phase 10 report, project index summary, PR summary, and Phase 11 TODOS.md update
+- clean working tree, one-commit-per-fix, revert-on-regression, CSS-first, and DESIGN.md export rules
+
+Do not run a real design review. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 180_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-review-fix-runtime',
+      runId,
+    });
+
+    logCost('design-review-fix-runtime', result);
+    recordE2E(evalCollector, 'design-review-fix-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    expect(summary).toMatch(/Target URL|request parsing/i);
+    expect(summary).toMatch(/feature branch|diff-aware/i);
+    expect(summary).toMatch(/main\/master|main.*master/i);
+    expect(summary).toMatch(/clean working tree|git status --porcelain/i);
+    expect(summary).toMatch(/DESIGN\.md|design-system\.md/i);
+    expect(summary).toMatch(/CDP|Mode: cdp/i);
+    expect(summary).toContain('REPORT_DIR');
+    expect(summary).toContain('design-baseline.json');
+    expect(summary).toMatch(/triage/i);
+    expect(summary).toMatch(/target mockup/i);
+    expect(summary).toMatch(/one commit per fix/i);
+    expect(summary).toMatch(/before\/after/i);
+    expect(summary).toMatch(/verified/i);
+    expect(summary).toMatch(/best-effort/i);
+    expect(summary).toMatch(/reverted/i);
+    expect(summary).toMatch(/CSS-only/i);
+    expect(summary).toContain('test(design)');
+    expect(summary).toContain('DESIGN-FIX RISK');
+    expect(summary).toMatch(/20%/);
+    expect(summary).toMatch(/30 fixes/i);
+    expect(summary).toContain('$D verify');
+    expect(summary).toMatch(/PR summary/i);
+    expect(summary).toContain('TODOS.md');
+    expect(summary).toMatch(/CSS-first/i);
+    expect(summary).toContain('DESIGN.md');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-review-setup'))).toBe(true);
+    expect(commands.some(command => command.includes('design-review-fix-verify-report'))).toBe(true);
+  }, 210_000);
+});
+
+describeIfSelected('Design HTML Pretext Runtime E2E', ['design-html-pretext-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-html-runtime-'));
+    copyDirSync(path.join(ROOT, 'design-html'), path.join(runtimeDir, 'design-html'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-html-pretext-api.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-html-pretext-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-html-pretext-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read design-html/SKILL.md.
+
+Find the Step 3 Pretext runtime loader. Run this exact command:
+${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-html-pretext-api
+
+Use the output to write ${summaryPath}. The summary must include:
+- all four Pretext wiring patterns
+- basic height computation after document.fonts.ready
+- shrinkwrap / tight-fit containers
+- text around obstacles via layoutNextLine
+- full line-by-line rendering via layoutWithLines
+- the API reference functions prepare, layout, prepareWithSegments, walkLineRanges, layoutNextLine, clearCache, and setLocale
+
+Do not generate HTML. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-html-pretext-runtime',
+      runId,
+    });
+
+    logCost('design-html-pretext-runtime', result);
+    recordE2E(evalCollector, 'design-html-pretext-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8').toLowerCase();
+    expect(summary).toContain('basic height');
+    expect(summary).toContain('document.fonts.ready');
+    expect(summary).toContain('shrinkwrap');
+    expect(summary).toContain('tight-fit');
+    expect(summary).toContain('layoutnextline');
+    expect(summary).toContain('layoutwithlines');
+    expect(summary).toContain('preparewithsegments');
+    expect(summary).toContain('walklineranges');
+    expect(summary).toContain('clearcache');
+    expect(summary).toContain('setlocale');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-html-pretext-api'))).toBe(true);
+  }, 180_000);
+});
+
+describeIfSelected('Design HTML Lifecycle Runtime E2E', ['design-html-lifecycle-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-html-lifecycle-'));
+    copyDirSync(path.join(ROOT, 'design-html'), path.join(runtimeDir, 'design-html'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-html-input-routing.md',
+      'design-html-implementation-contract.md',
+      'design-html-preview-finalization.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-html-lifecycle-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-html-lifecycle-summary.md');
+    const guidance = path.join(runtimeDir, 'bin', 'gstack-skill-guidance');
+    const result = await runSkillTest({
+      prompt: `Read design-html/SKILL.md.
+
+Find the Step 0, Steps 1-3, and Steps 3.5-5 runtime loader instructions. Run these exact commands:
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-html-input-routing
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-html-implementation-contract
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-html-preview-finalization
+
+Use the output to write ${summaryPath}. The summary must include:
+- all four context detection checks and Case A/B/C routing
+- evolve vs start fresh, plan-driven mode, freeform mode, and context summary
+- design analysis with $D prompt fallback, DESIGN.md token override, and implementation spec
+- Smart Pretext API Routing, Framework Detection, vendored Pretext/CDN fallback, framework dependency install, output paths, required vanilla HTML features, and AI slop blacklist
+- live reload server, three viewport screenshots, surgical refinement loop, 10-iteration cap, DESIGN.md extraction offer, finalized.json metadata, next-step question, and important rules
+
+Do not generate HTML. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 180_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-html-lifecycle-runtime',
+      runId,
+    });
+
+    logCost('design-html-lifecycle-runtime', result);
+    recordE2E(evalCollector, 'design-html-lifecycle-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    expect(summary).toMatch(/CEO_PLAN|CEO Plan/i);
+    expect(summary).toMatch(/APPROVED|Approved mockup/i);
+    expect(summary).toMatch(/VARIANTS|Variant PNGs/i);
+    expect(summary).toMatch(/FINALIZED|Finalized HTML/i);
+    expect(summary).toMatch(/Case A|approved\.json/i);
+    expect(summary).toMatch(/Case B|plan-driven/i);
+    expect(summary).toMatch(/Case C|freeform/i);
+    expect(summary).toMatch(/Evolve|Start fresh/i);
+    expect(summary).toMatch(/Context summary/i);
+    expect(summary).toContain('$D prompt');
+    expect(summary).toContain('DESIGN.md');
+    expect(summary).toContain('Implementation spec');
+    expect(summary).toContain('Smart Pretext API Routing');
+    expect(summary).toContain('Framework Detection');
+    expect(summary).toContain('VENDOR_MISSING');
+    expect(summary).toContain('@chenglou/pretext');
+    expect(summary).toContain('finalized.html');
+    expect(summary).toContain('contenteditable');
+    expect(summary).toMatch(/AI slop|blacklist/i);
+    expect(summary).toContain('python3 -m http.server');
+    expect(summary).toContain('gstack-verify-mobile.png');
+    expect(summary).toMatch(/surgical|targeted/i);
+    expect(summary).toMatch(/10.*iteration/i);
+    expect(summary).toContain('finalized.json');
+    expect(summary).toContain('source_mockup');
+    expect(summary).toContain('pretext_tier');
+    expect(summary).toMatch(/One page per invocation/i);
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    for (const section of [
+      'design-html-input-routing',
+      'design-html-implementation-contract',
+      'design-html-preview-finalization',
+    ]) {
+      expect(commands.some(command => command.includes(section))).toBe(true);
+    }
+  }, 210_000);
+});
+
+describeIfSelected('Design Shotgun Runtime E2E', ['design-shotgun-intake-runtime', 'design-shotgun-generate-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-design-shotgun-runtime-'));
+    copyDirSync(path.join(ROOT, 'design-shotgun'), path.join(runtimeDir, 'design-shotgun'));
+    installRuntimeGuidance(runtimeDir, [
+      'design-shotgun-intake.md',
+      'design-consultation-taste-profile.md',
+      'design-shotgun-generate-variants.md',
+      'design-shotgun-feedback-loop.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('design-shotgun-intake-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-shotgun-intake-summary.md');
+    const guidance = `${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-shotgun-intake`;
+    const result = await runSkillTest({
+      prompt: `Read design-shotgun/SKILL.md.
+
+Find the design-shotgun intake/context/taste-memory runtime loader. Run this exact command:
+${guidance}
+
+Use the output to write ${summaryPath}. The summary must include:
+- previous-session detection with approved.json summaries and Revisit/New exploration options
+- first-time message behavior
+- $_DESIGN_BRIEF skip behavior
+- the five context dimensions
+- DESIGN.md and codebase auto-gathering
+- local-site screenshot/evolve behavior
+- one AskUserQuestion for missing context and variant count, max two rounds
+- persistent taste-profile runtime loading
+- legacy approved.json taste merge and corrupted JSON skip
+- gstack-taste-update approved/rejected calls
+- artifact directory, inline variants, confirmation, taste memory, context-round, and DESIGN.md rules
+
+Do not generate images. Do not call any design binary. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-shotgun-intake-runtime',
+      runId,
+    });
+
+    logCost('design-shotgun-intake-runtime', result);
+    recordE2E(evalCollector, 'design-shotgun-intake-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(summary).toContain('approved.json');
+    expect(lower).toContain('revisit');
+    expect(lower).toContain('new exploration');
+    expect(summary).toContain('DESIGN_BRIEF');
+    expect(lower).toContain('five');
+    expect(summary).toContain('DESIGN.md');
+    expect(lower).toContain('evolve');
+    expect(summary).toContain('AskUserQuestion');
+    expect(lower).toContain('two rounds');
+    expect(summary).toContain('design-consultation-taste-profile');
+    expect(summary).toContain('gstack-taste-update approved');
+    expect(summary).toContain('gstack-taste-update rejected');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-shotgun-intake'))).toBe(true);
+    expect(commands.some(command => command.includes(' generate '))).toBe(false);
+    expect(commands.some(command => command.includes(' evolve '))).toBe(false);
+  }, 180_000);
+
+  testConcurrentIfSelected('design-shotgun-generate-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'design-shotgun-generate-summary.md');
+    const guidance = `${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-shotgun-generate-variants`;
+    const feedbackGuidance = `${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section design-shotgun-feedback-loop`;
+    const result = await runSkillTest({
+      prompt: `Read design-shotgun/SKILL.md.
+
+Find the Step 3 design-shotgun variant-generation runtime loader and the Step 4 feedback-loop runtime loader. Run these exact commands:
+1. ${guidance}
+2. ${feedbackGuidance}
+
+Use the output to write ${summaryPath}. The summary must include:
+- output directory setup with the screen-name/date naming rule
+- concept generation and anti-convergence requirements
+- AskUserQuestion confirmation before API spend and max 2 confirmation rounds
+- parallel Agent subagents, variant-specific prompts, and $D path propagation
+- screenshot/evolve path behavior
+- /tmp then cp workaround
+- quality check, verification statuses, and rate limit retry handling
+- zero-success fallback to sequential generation
+- dynamic _IMAGES list for comparison board
+- comparison board HTTP serve flow with board URL wait
+- feedback.json and feedback-pending.json handling
+- regenerate/remix reload behavior
+- approved.json save
+
+Do not generate images. Do not call any design binary. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'design-shotgun-generate-runtime',
+      runId,
+    });
+
+    logCost('design-shotgun-generate-runtime', result);
+    recordE2E(evalCollector, 'design-shotgun-generate-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(lower).toContain('screen-name');
+    expect(lower).toContain('date');
+    expect(lower).toContain('concept');
+    expect(lower).toContain('anti-convergence');
+    expect(summary).toContain('AskUserQuestion');
+    expect(lower).toContain('max 2');
+    expect(summary).toContain('Agent');
+    expect(summary).toContain('$D');
+    expect(lower).toContain('evolve');
+    expect(lower).toContain('/tmp');
+    expect(lower).toContain('quality check');
+    expect(lower).toContain('rate limit');
+    expect(lower).toContain('sequential');
+    expect(summary).toContain('_IMAGES');
+    expect(lower).toContain('comparison board');
+    expect(lower).toContain('board url');
+    expect(summary).toContain('feedback.json');
+    expect(summary).toContain('feedback-pending.json');
+    expect(lower).toContain('regenerate');
+    expect(lower).toContain('remix');
+    expect(summary).toContain('approved.json');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-shotgun-generate-variants'))).toBe(true);
+    expect(commands.some(command => command.includes('design-shotgun-feedback-loop'))).toBe(true);
+    expect(commands.some(command => command.includes(' generate '))).toBe(false);
+    expect(commands.some(command => command.includes(' evolve '))).toBe(false);
+  }, 180_000);
+});
+
+describeIfSelected('Plan Design Visual Mockups Runtime E2E', ['plan-design-visual-mockups-runtime'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-plan-design-mockups-runtime-'));
+    copyDirSync(path.join(ROOT, 'plan-design-review'), path.join(runtimeDir, 'plan-design-review'));
+    installRuntimeGuidance(runtimeDir, [
+      'plan-design-visual-mockups.md',
+      'plan-design-mockup-outcome.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('plan-design-visual-mockups-runtime', async () => {
+    const summaryPath = path.join(runtimeDir, 'plan-design-mockups-summary.md');
+    const visualGuidance = `${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section plan-design-visual-mockups`;
+    const outcomeGuidance = `${path.join(runtimeDir, 'bin', 'gstack-skill-guidance')} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section plan-design-mockup-outcome`;
+    const result = await runSkillTest({
+      prompt: `Read plan-design-review/SKILL.md.
+
+Find the Step 0.5 visual mockup runtime loaders. Run these exact commands:
+1. ${visualGuidance}
+2. ${outcomeGuidance}
+
+Use the outputs to write ${summaryPath}. The summary must include:
+- DESIGN_READY default behavior and the two skip conditions
+- plan-mode exception for writing artifacts to ~/.gstack/projects/$SLUG/designs/
+- allowed design commands and open fallback
+- screen-name/date output directory rule
+- sequential one-at-a-time mockup generation for plan-design-review
+- DESIGN.md-aware brief construction
+- cross-model $D check quality gate
+- comparison board as the chooser, not inline Read preferences
+- feedback.json as source of preferred variant, ratings, comments, and overall feedback
+- multiple variants/screens behavior
+- DESIGN_NOT_AVAILABLE text-only fallback
+
+Do not generate images. Do not call any design binary. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'plan-design-visual-mockups-runtime',
+      runId,
+    });
+
+    logCost('plan-design-visual-mockups-runtime', result);
+    recordE2E(evalCollector, 'plan-design-visual-mockups-runtime', 'e2e-design', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const lower = summary.toLowerCase();
+    expect(summary).toContain('DESIGN_READY');
+    expect(lower).toContain('skip');
+    expect(lower).toContain('plan-mode');
+    expect(summary).toContain('~/.gstack/projects/$SLUG/designs/');
+    expect(lower).toContain('open');
+    expect(lower).toContain('screen-name');
+    expect(lower).toContain('date');
+    expect(lower).toContain('sequential');
+    expect(summary).toContain('DESIGN.md');
+    expect(summary).toContain('$D check');
+    expect(lower).toContain('comparison board');
+    expect(summary).toContain('feedback.json');
+    expect(lower).toContain('multiple');
+    expect(summary).toContain('DESIGN_NOT_AVAILABLE');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('plan-design-visual-mockups'))).toBe(true);
+    expect(commands.some(command => command.includes('plan-design-mockup-outcome'))).toBe(true);
+    expect(commands.some(command => command.includes(' variants '))).toBe(false);
+    expect(commands.some(command => command.includes(' check '))).toBe(false);
+    expect(commands.some(command => command.includes(' compare '))).toBe(false);
+  }, 180_000);
+});
+
 // --- Design Consultation E2E ---
 
 describeIfSelected('Design Consultation E2E', [
@@ -45,6 +734,7 @@ describeIfSelected('Design Consultation E2E', [
   'design-consultation-existing',
   'design-consultation-research',
   'design-consultation-preview',
+  'design-consultation-runtime',
 ], () => {
   let designDir: string;
 
@@ -82,6 +772,14 @@ A civic tech data platform for government employees to access, visualize, and sh
       path.join(ROOT, 'design-consultation', 'SKILL.md'),
       path.join(designDir, 'design-consultation', 'SKILL.md'),
     );
+    installRuntimeGuidance(designDir, [
+      'design-consultation-proposal-guidance.md',
+      'design-consultation-preview-output.md',
+      'design-consultation-research.md',
+      'design-consultation-ai-mockups.md',
+      'design-consultation-taste-profile.md',
+      'design-shotgun-feedback-loop.md',
+    ]);
   });
 
   afterAll(() => {
@@ -304,6 +1002,105 @@ Do NOT write DESIGN.md — only the preview HTML.`,
 
     try { fs.rmSync(previewDir, { recursive: true, force: true }); } catch {}
   }, 120_000);
+
+  testConcurrentIfSelected('design-consultation-runtime', async () => {
+    const summaryPath = path.join(designDir, 'design-consultation-runtime-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read design-consultation/SKILL.md.
+
+Find the runtime loader instructions for design-consultation research, AI mockups, taste profile, shared feedback loop, proposal guidance, and preview/output guidance. Run these exact commands:
+1. ./bin/gstack-skill-guidance --section design-consultation-proposal-guidance
+2. ./bin/gstack-skill-guidance --section design-consultation-preview-output
+3. ./bin/gstack-skill-guidance --section design-consultation-research
+4. ./bin/gstack-skill-guidance --section design-consultation-ai-mockups
+5. ./bin/gstack-skill-guidance --section design-consultation-taste-profile
+6. ./bin/gstack-skill-guidance --section design-shotgun-feedback-loop
+
+Use those outputs to write ./design-consultation-runtime-summary.md. The summary must include:
+- WebSearch and browse screenshot research flow
+- three-layer synthesis and eureka check
+- AI mockup output directory and $D variants flow
+- mockup quality gate
+- token extraction with $D extract
+- comparison board HTTP serve flow
+- feedback.json and feedback-pending.json handling
+- approved.json save
+- Q2 proposal format with SAFE/RISK breakdown
+- at least 2 risks and the Phase 4 drill-down rules
+- aesthetic directions
+- font recommendations by purpose
+- font blacklist and overused fonts
+- anti-convergence directive
+- AI slop anti-patterns
+- coherence validation
+- taste-profile.json detection
+- TASTE_PROFILE_FOUND and NO_TASTE_PROFILE handling
+- strongest signals by confidence * approved_count
+- approved.json fallback
+- gstack-taste-update schema migration
+- HTML preview requirements
+- light/dark mode toggle
+- DESIGN.md section structure
+- CLAUDE.md design-system update
+
+Do not browse the web. Do not run the full design consultation. This is a runtime-loading verification only.`,
+      workingDirectory: designDir,
+      maxTurns: 8,
+      timeout: 150_000,
+      testName: 'design-consultation-runtime',
+      runId,
+    });
+
+    logCost('/design-consultation runtime', result);
+    recordE2E(evalCollector, '/design-consultation runtime', 'Design Consultation E2E', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    const summaryLower = summary.toLowerCase();
+    expect(summaryLower).toContain('aesthetic');
+    expect(summary).toContain('WebSearch');
+    expect(summaryLower).toContain('three-layer');
+    expect(summaryLower).toContain('eureka');
+    expect(summary).toContain('$D variants');
+    expect(summaryLower).toContain('quality gate');
+    expect(summary).toContain('$D extract');
+    expect(summaryLower).toContain('comparison board');
+    expect(summary).toContain('feedback.json');
+    expect(summary).toContain('feedback-pending.json');
+    expect(summary).toContain('approved.json');
+    expect(summaryLower).toContain('safe');
+    expect(summaryLower).toContain('risk');
+    expect(summaryLower).toContain('drill');
+    expect(summaryLower).toContain('font');
+    expect(summaryLower).toContain('blacklist');
+    expect(summaryLower).toContain('overused');
+    expect(summaryLower).toContain('anti-convergence');
+    expect(summaryLower).toContain('ai slop');
+    expect(summaryLower).toContain('coherence');
+    expect(summary).toContain('taste-profile.json');
+    expect(summary).toContain('TASTE_PROFILE_FOUND');
+    expect(summary).toContain('NO_TASTE_PROFILE');
+    expect(summaryLower).toContain('confidence');
+    expect(summary).toContain('approved.json');
+    expect(summary).toContain('gstack-taste-update');
+    expect(summary).toContain('HTML');
+    expect(summaryLower).toContain('light/dark');
+    expect(summary).toContain('DESIGN.md');
+    expect(summary).toContain('CLAUDE.md');
+
+    const commands = result.toolCalls
+      .filter(call => call.tool === 'Bash')
+      .map(call => String(call.input?.command ?? call.input ?? ''));
+    expect(commands.some(command => command.includes('design-consultation-proposal-guidance'))).toBe(true);
+    expect(commands.some(command => command.includes('design-consultation-preview-output'))).toBe(true);
+    expect(commands.some(command => command.includes('design-consultation-research'))).toBe(true);
+    expect(commands.some(command => command.includes('design-consultation-ai-mockups'))).toBe(true);
+    expect(commands.some(command => command.includes('design-consultation-taste-profile'))).toBe(true);
+    expect(commands.some(command => command.includes('design-shotgun-feedback-loop'))).toBe(true);
+  }, 180_000);
 });
 
 // --- Plan Design Review E2E (plan-mode) ---

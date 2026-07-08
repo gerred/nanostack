@@ -23,6 +23,26 @@ const handleReadCommand = (cmd: string, args: string[], b: BrowserManager) =>
 const handleWriteCommand = (cmd: string, args: string[], b: BrowserManager) =>
   _handleWriteCommand(cmd, args, b.getActiveSession(), b);
 
+const noop = async () => {};
+const handleMeta = (cmd: string, args: string[]) => handleMetaCommand(cmd, args, bm, noop);
+
+async function expectRejects(fn: () => Promise<unknown>, expected: string | RegExp) {
+  try {
+    await fn();
+  } catch (err: any) {
+    if (expected instanceof RegExp) expect(err.message).toMatch(expected);
+    else expect(err.message).toContain(expected);
+    return;
+  }
+  throw new Error('Expected command to throw');
+}
+
+function expectFileWithMinSize(filePath: string, minBytes: number) {
+  expect(fs.existsSync(filePath)).toBe(true);
+  expect(fs.statSync(filePath).size).toBeGreaterThan(minBytes);
+  fs.unlinkSync(filePath);
+}
+
 let testServer: ReturnType<typeof startTestServer>;
 let bm: BrowserManager;
 let baseUrl: string;
@@ -52,7 +72,7 @@ describe('Navigation', () => {
   });
 
   test('url returns current URL', async () => {
-    const result = await handleMetaCommand('url', [], bm, async () => {});
+    const result = await handleMeta('url', []);
     expect(result).toContain('/basic.html');
   });
 
@@ -278,7 +298,7 @@ describe('Interaction', () => {
     await handleWriteCommand('goto', [baseUrl + '/forms.html'], bm);
     // Reset select to default
     await handleReadCommand('js', ['document.querySelector("#role").value = ""'], bm);
-    const snap = await handleMetaCommand('snapshot', [], bm, async () => {});
+    const snap = await handleMeta('snapshot', []);
     // Find an option ref (e.g., "Admin" option)
     const optionLine = snap.split('\n').find((l: string) => l.includes('[option]') && l.includes('"Admin"'));
     expect(optionLine).toBeDefined();
@@ -295,13 +315,7 @@ describe('Interaction', () => {
 
   test('click CSS selector on option gives helpful error', async () => {
     await handleWriteCommand('goto', [baseUrl + '/forms.html'], bm);
-    try {
-      await handleWriteCommand('click', ['option[value="admin"]'], bm);
-      expect(true).toBe(false); // Should not reach here
-    } catch (err: any) {
-      expect(err.message).toContain('select');
-      expect(err.message).toContain('option');
-    }
+    await expectRejects(() => handleWriteCommand('click', ['option[value="admin"]'], bm), /select.*option|option.*select/);
   }, 15000);
 
   test('hover works', async () => {
@@ -450,103 +464,73 @@ describe('Visual', () => {
   test('screenshot saves file', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const screenshotPath = '/tmp/browse-test-screenshot.png';
-    const result = await handleMetaCommand('screenshot', [screenshotPath], bm, async () => {});
+    const result = await handleMeta('screenshot', [screenshotPath]);
     expect(result).toContain('Screenshot saved');
-    expect(fs.existsSync(screenshotPath)).toBe(true);
-    const stat = fs.statSync(screenshotPath);
-    expect(stat.size).toBeGreaterThan(1000);
-    fs.unlinkSync(screenshotPath);
+    expectFileWithMinSize(screenshotPath, 1000);
   });
 
   test('screenshot --viewport saves viewport-only', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const p = '/tmp/browse-test-viewport.png';
-    const result = await handleMetaCommand('screenshot', ['--viewport', p], bm, async () => {});
+    const result = await handleMeta('screenshot', ['--viewport', p]);
     expect(result).toContain('Screenshot saved (viewport)');
-    expect(fs.existsSync(p)).toBe(true);
-    expect(fs.statSync(p).size).toBeGreaterThan(1000);
-    fs.unlinkSync(p);
+    expectFileWithMinSize(p, 1000);
   });
 
   test('screenshot with CSS selector crops to element', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const p = '/tmp/browse-test-element-css.png';
-    const result = await handleMetaCommand('screenshot', ['#title', p], bm, async () => {});
+    const result = await handleMeta('screenshot', ['#title', p]);
     expect(result).toContain('Screenshot saved (element)');
-    expect(fs.existsSync(p)).toBe(true);
-    expect(fs.statSync(p).size).toBeGreaterThan(100);
-    fs.unlinkSync(p);
+    expectFileWithMinSize(p, 100);
   });
 
   test('screenshot with @ref crops to element', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    await handleMetaCommand('snapshot', [], bm, async () => {});
+    await handleMeta('snapshot', []);
     const p = '/tmp/browse-test-element-ref.png';
-    const result = await handleMetaCommand('screenshot', ['@e1', p], bm, async () => {});
+    const result = await handleMeta('screenshot', ['@e1', p]);
     expect(result).toContain('Screenshot saved (element)');
-    expect(fs.existsSync(p)).toBe(true);
-    expect(fs.statSync(p).size).toBeGreaterThan(100);
-    fs.unlinkSync(p);
+    expectFileWithMinSize(p, 100);
   });
 
   test('screenshot --clip crops to region', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const p = '/tmp/browse-test-clip.png';
-    const result = await handleMetaCommand('screenshot', ['--clip', '0,0,100,100', p], bm, async () => {});
+    const result = await handleMeta('screenshot', ['--clip', '0,0,100,100', p]);
     expect(result).toContain('Screenshot saved (clip 0,0,100,100)');
-    expect(fs.existsSync(p)).toBe(true);
-    expect(fs.statSync(p).size).toBeGreaterThan(100);
-    fs.unlinkSync(p);
+    expectFileWithMinSize(p, 100);
   });
 
   test('screenshot --clip + selector throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--clip', '0,0,100,100', '#title'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Cannot use --clip with a selector/ref');
-    }
+    await expectRejects(
+      () => handleMeta('screenshot', ['--clip', '0,0,100,100', '#title']),
+      'Cannot use --clip with a selector/ref'
+    );
   });
 
   test('screenshot --viewport + --clip throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--viewport', '--clip', '0,0,100,100'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Cannot use --viewport with --clip');
-    }
+    await expectRejects(
+      () => handleMeta('screenshot', ['--viewport', '--clip', '0,0,100,100']),
+      'Cannot use --viewport with --clip'
+    );
   });
 
   test('screenshot --clip with invalid coords throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--clip', 'abc'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('all must be numbers');
-    }
+    await expectRejects(() => handleMeta('screenshot', ['--clip', 'abc']), 'all must be numbers');
   });
 
   test('screenshot unknown flag throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--bogus', '/tmp/foo.png'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Unknown screenshot flag');
-    }
+    await expectRejects(() => handleMeta('screenshot', ['--bogus', '/tmp/foo.png']), 'Unknown screenshot flag');
   });
 
   test('screenshot --viewport still validates path', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--viewport', '/etc/evil.png'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleMeta('screenshot', ['--viewport', '/etc/evil.png']), 'Path must be within');
   });
 
   test('screenshot treats relative dot-slash path as file path, not CSS selector', async () => {
@@ -554,7 +538,7 @@ describe('Visual', () => {
     // ./path/to/file.png must be treated as output path, not a CSS class selector (#495)
     const relPath = './browse-test-dotpath.png';
     const absPath = path.resolve(relPath);
-    const result = await handleMetaCommand('screenshot', [relPath], bm, async () => {});
+    const result = await handleMeta('screenshot', [relPath]);
     expect(result).toContain('Screenshot saved');
     expect(fs.existsSync(absPath)).toBe(true);
     fs.unlinkSync(absPath);
@@ -562,18 +546,13 @@ describe('Visual', () => {
 
   test('screenshot with nonexistent selector throws timeout', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['.nonexistent-element-xyz'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toBeDefined();
-    }
+    await expectRejects(() => handleMeta('screenshot', ['.nonexistent-element-xyz']), /.+/);
   }, 10000);
 
   test('responsive saves 3 screenshots', async () => {
     await handleWriteCommand('goto', [baseUrl + '/responsive.html'], bm);
     const prefix = '/tmp/browse-test-resp';
-    const result = await handleMetaCommand('responsive', [prefix], bm, async () => {});
+    const result = await handleMeta('responsive', [prefix]);
     expect(result).toContain('mobile');
     expect(result).toContain('tablet');
     expect(result).toContain('desktop');
@@ -593,13 +572,13 @@ describe('Visual', () => {
 
 describe('Tabs', () => {
   test('tabs lists all tabs', async () => {
-    const result = await handleMetaCommand('tabs', [], bm, async () => {});
+    const result = await handleMeta('tabs', []);
     expect(result).toContain('[');
     expect(result).toContain(']');
   });
 
   test('newtab opens new tab', async () => {
-    const result = await handleMetaCommand('newtab', [baseUrl + '/forms.html'], bm, async () => {});
+    const result = await handleMeta('newtab', [baseUrl + '/forms.html']);
     expect(result).toContain('Opened tab');
 
     const tabCount = bm.getTabCount();
@@ -607,7 +586,7 @@ describe('Tabs', () => {
   });
 
   test('tab switches to specific tab', async () => {
-    const result = await handleMetaCommand('tab', ['1'], bm, async () => {});
+    const result = await handleMeta('tab', ['1']);
     expect(result).toContain('Switched to tab 1');
   });
 
@@ -616,7 +595,7 @@ describe('Tabs', () => {
     // Close the last opened tab
     const tabs = await bm.getTabListWithTitles();
     const lastTab = tabs[tabs.length - 1];
-    const result = await handleMetaCommand('closetab', [String(lastTab.id)], bm, async () => {});
+    const result = await handleMeta('closetab', [String(lastTab.id)]);
     expect(result).toContain('Closed tab');
     expect(bm.getTabCount()).toBe(before - 1);
   });
@@ -626,11 +605,9 @@ describe('Tabs', () => {
 
 describe('Diff', () => {
   test('diff shows differences between pages', async () => {
-    const result = await handleMetaCommand(
+    const result = await handleMeta(
       'diff',
-      [baseUrl + '/basic.html', baseUrl + '/forms.html'],
-      bm,
-      async () => {}
+      [baseUrl + '/basic.html', baseUrl + '/forms.html']
     );
     expect(result).toContain('---');
     expect(result).toContain('+++');
@@ -649,7 +626,7 @@ describe('Chain', () => {
       ['js', 'document.title'],
       ['css', 'h1', 'color'],
     ]);
-    const result = await handleMetaCommand('chain', [commands], bm, async () => {});
+    const result = await handleMeta('chain', [commands]);
     expect(result).toContain('[goto]');
     expect(result).toContain('Test Page - Basic');
     expect(result).toContain('[css]');
@@ -657,7 +634,7 @@ describe('Chain', () => {
 
   test('chain wraps page-content sub-commands with trust markers', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    const result = await handleMetaCommand('chain', ['text'], bm, async () => {});
+    const result = await handleMeta('chain', ['text']);
     expect(result).toContain('BEGIN UNTRUSTED EXTERNAL CONTENT');
     expect(result).toContain('END UNTRUSTED EXTERNAL CONTENT');
   });
@@ -666,7 +643,7 @@ describe('Chain', () => {
     const commands = JSON.stringify([
       ['goto', 'http://localhost:1/unreachable'],
     ]);
-    const result = await handleMetaCommand('chain', [commands], bm, async () => {});
+    const result = await handleMeta('chain', [commands]);
     expect(result).toContain('[goto] ERROR:');
     expect(result).not.toContain('Unknown meta command');
     expect(result).not.toContain('Unknown read command');
@@ -677,7 +654,7 @@ describe('Chain', () => {
 
 describe('Status', () => {
   test('status reports health', async () => {
-    const result = await handleMetaCommand('status', [], bm, async () => {});
+    const result = await handleMeta('status', []);
     expect(result).toContain('Status: healthy');
     expect(result).toContain('Tabs:');
   });
@@ -972,9 +949,9 @@ describe('Element state checks', () => {
   });
 
   test('is with @ref works', async () => {
-    await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    await handleMeta('snapshot', ['-i']);
     // Find a ref for the enabled input
-    const snap = await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    const snap = await handleMeta('snapshot', ['-i']);
     const textboxLine = snap.split('\n').find(l => l.includes('[textbox]'));
     if (textboxLine) {
       const refMatch = textboxLine.match(/@(e\d+)/);
@@ -987,21 +964,11 @@ describe('Element state checks', () => {
   });
 
   test('is with unknown property throws', async () => {
-    try {
-      await handleReadCommand('is', ['bogus', '#enabled-input'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Unknown property');
-    }
+    await expectRejects(() => handleReadCommand('is', ['bogus', '#enabled-input'], bm), 'Unknown property');
   });
 
   test('is with missing args throws', async () => {
-    try {
-      await handleReadCommand('is', ['visible'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleReadCommand('is', ['visible'], bm), 'Usage');
   });
 });
 
@@ -1028,7 +995,7 @@ describe('File upload', () => {
     await handleWriteCommand('goto', [baseUrl + '/upload.html'], bm);
     const tempFile = '/tmp/browse-test-upload2.txt';
     fs.writeFileSync(tempFile, 'ref upload test');
-    const snap = await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    const snap = await handleMeta('snapshot', ['-i']);
     // Find the file input ref (it won't appear as "file input" in aria — use CSS selector instead)
     const result = await handleWriteCommand('upload', ['#file-input', tempFile], bm);
     expect(result).toContain('Uploaded');
@@ -1037,21 +1004,14 @@ describe('File upload', () => {
 
   test('upload nonexistent file throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/upload.html'], bm);
-    try {
-      await handleWriteCommand('upload', ['#file-input', '/tmp/nonexistent-file-12345.txt'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('File not found');
-    }
+    await expectRejects(
+      () => handleWriteCommand('upload', ['#file-input', '/tmp/nonexistent-file-12345.txt'], bm),
+      'File not found'
+    );
   });
 
   test('upload missing args throws', async () => {
-    try {
-      await handleWriteCommand('upload', ['#file-input'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('upload', ['#file-input'], bm), 'Usage');
   });
 });
 
@@ -1078,21 +1038,11 @@ describe('Eval', () => {
   });
 
   test('eval file not found throws', async () => {
-    try {
-      await handleReadCommand('eval', ['/tmp/nonexistent-eval.js'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('File not found');
-    }
+    await expectRejects(() => handleReadCommand('eval', ['/tmp/nonexistent-eval.js'], bm), 'File not found');
   });
 
   test('eval no arg throws', async () => {
-    try {
-      await handleReadCommand('eval', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleReadCommand('eval', [], bm), 'Usage');
   });
 });
 
@@ -1107,12 +1057,7 @@ describe('Press', () => {
   });
 
   test('press no arg throws', async () => {
-    try {
-      await handleWriteCommand('press', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('press', [], bm), 'Usage');
   });
 });
 
@@ -1130,21 +1075,11 @@ describe('Cookie command', () => {
   });
 
   test('cookie no arg throws', async () => {
-    try {
-      await handleWriteCommand('cookie', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('cookie', [], bm), 'Usage');
   });
 
   test('cookie no = throws', async () => {
-    try {
-      await handleWriteCommand('cookie', ['invalid'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('cookie', ['invalid'], bm), 'Usage');
   });
 });
 
@@ -1162,21 +1097,11 @@ describe('Header command', () => {
   });
 
   test('header no arg throws', async () => {
-    try {
-      await handleWriteCommand('header', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('header', [], bm), 'Usage');
   });
 
   test('header no colon throws', async () => {
-    try {
-      await handleWriteCommand('header', ['invalid'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('header', ['invalid'], bm), 'Usage');
   });
 });
 
@@ -1186,12 +1111,9 @@ describe('PDF', () => {
   test('pdf saves file with size', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const pdfPath = '/tmp/browse-test.pdf';
-    const result = await handleMetaCommand('pdf', [pdfPath], bm, async () => {});
+    const result = await handleMeta('pdf', [pdfPath]);
     expect(result).toContain('PDF saved');
-    expect(fs.existsSync(pdfPath)).toBe(true);
-    const stat = fs.statSync(pdfPath);
-    expect(stat.size).toBeGreaterThan(100);
-    fs.unlinkSync(pdfPath);
+    expectFileWithMinSize(pdfPath, 100);
   });
 });
 
@@ -1220,175 +1142,85 @@ describe('Empty page', () => {
 describe('Errors', () => {
   // Write command errors
   test('goto with no arg throws', async () => {
-    try {
-      await handleWriteCommand('goto', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('goto', [], bm), 'Usage');
   });
 
   test('click with no arg throws', async () => {
-    try {
-      await handleWriteCommand('click', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('click', [], bm), 'Usage');
   });
 
   test('fill with no value throws', async () => {
-    try {
-      await handleWriteCommand('fill', ['#input'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('fill', ['#input'], bm), 'Usage');
   });
 
   test('select with no value throws', async () => {
-    try {
-      await handleWriteCommand('select', ['#sel'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('select', ['#sel'], bm), 'Usage');
   });
 
   test('hover with no arg throws', async () => {
-    try {
-      await handleWriteCommand('hover', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('hover', [], bm), 'Usage');
   });
 
   test('type with no arg throws', async () => {
-    try {
-      await handleWriteCommand('type', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('type', [], bm), 'Usage');
   });
 
   test('wait with no arg throws', async () => {
-    try {
-      await handleWriteCommand('wait', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('wait', [], bm), 'Usage');
   });
 
   test('viewport with bad format throws', async () => {
-    try {
-      await handleWriteCommand('viewport', ['badformat'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('viewport', ['badformat'], bm), 'Usage');
   });
 
   test('useragent with no arg throws', async () => {
-    try {
-      await handleWriteCommand('useragent', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('useragent', [], bm), 'Usage');
   });
 
   // Read command errors
   test('js with no expression throws', async () => {
-    try {
-      await handleReadCommand('js', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleReadCommand('js', [], bm), 'Usage');
   });
 
   test('css with missing property throws', async () => {
-    try {
-      await handleReadCommand('css', ['h1'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleReadCommand('css', ['h1'], bm), 'Usage');
   });
 
   test('attrs with no selector throws', async () => {
-    try {
-      await handleReadCommand('attrs', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleReadCommand('attrs', [], bm), 'Usage');
   });
 
   // Meta command errors
   test('tab with non-numeric id throws', async () => {
-    try {
-      await handleMetaCommand('tab', ['abc'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleMeta('tab', ['abc']), 'Usage');
   });
 
   test('diff with missing urls throws', async () => {
-    try {
-      await handleMetaCommand('diff', [baseUrl + '/basic.html'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleMeta('diff', [baseUrl + '/basic.html']), 'Usage');
   });
 
   test('chain with invalid JSON falls back to pipe format', async () => {
     // Non-JSON input is now treated as pipe-delimited format
     // 'not json' → [["not", "json"]] → "not" is unknown command → error in result
-    const result = await handleMetaCommand('chain', ['not json'], bm, async () => {});
+    const result = await handleMeta('chain', ['not json']);
     expect(result).toContain('ERROR');
     expect(result).toContain('Unknown command: not');
   });
 
   test('chain with no arg throws', async () => {
-    try {
-      await handleMetaCommand('chain', [], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleMeta('chain', []), 'Usage');
   });
 
   test('unknown read command throws', async () => {
-    try {
-      await handleReadCommand('bogus' as any, [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Unknown');
-    }
+    await expectRejects(() => handleReadCommand('bogus' as any, [], bm), 'Unknown');
   });
 
   test('unknown write command throws', async () => {
-    try {
-      await handleWriteCommand('bogus' as any, [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Unknown');
-    }
+    await expectRejects(() => handleWriteCommand('bogus' as any, [], bm), 'Unknown');
   });
 
   test('unknown meta command throws', async () => {
-    try {
-      await handleMetaCommand('bogus' as any, [], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Unknown');
-    }
+    await expectRejects(() => handleMeta('bogus' as any, []), 'Unknown');
   });
 });
 
@@ -1397,7 +1229,7 @@ describe('Errors', () => {
 describe('Workflows', () => {
   test('navigation → snapshot → click @ref → verify URL', async () => {
     await handleWriteCommand('goto', [baseUrl + '/snapshot.html'], bm);
-    const snap = await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    const snap = await handleMeta('snapshot', ['-i']);
     // Find a link ref
     const linkLine = snap.split('\n').find(l => l.includes('[link]'));
     expect(linkLine).toBeDefined();
@@ -1406,13 +1238,13 @@ describe('Workflows', () => {
     // Click the link
     await handleWriteCommand('click', [`@${refMatch![1]}`], bm);
     // URL should have changed
-    const url = await handleMetaCommand('url', [], bm, async () => {});
+    const url = await handleMeta('url', []);
     expect(url).toBeTruthy();
   });
 
   test('form: goto → snapshot → fill @ref → click @ref', async () => {
     await handleWriteCommand('goto', [baseUrl + '/snapshot.html'], bm);
-    const snap = await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    const snap = await handleMeta('snapshot', ['-i']);
     // Find textbox and button
     const textboxLine = snap.split('\n').find(l => l.includes('[textbox]'));
     const buttonLine = snap.split('\n').find(l => l.includes('[button]') && l.includes('"Submit"'));
@@ -1427,10 +1259,10 @@ describe('Workflows', () => {
   test('tabs: newtab → goto → switch → verify isolation', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const tabsBefore = bm.getTabCount();
-    await handleMetaCommand('newtab', [baseUrl + '/forms.html'], bm, async () => {});
+    await handleMeta('newtab', [baseUrl + '/forms.html']);
     expect(bm.getTabCount()).toBe(tabsBefore + 1);
 
-    const url = await handleMetaCommand('url', [], bm, async () => {});
+    const url = await handleMeta('url', []);
     expect(url).toContain('/forms.html');
 
     // Switch back to previous tab
@@ -1438,7 +1270,7 @@ describe('Workflows', () => {
     const prevTab = tabs.find(t => t.url.includes('/basic.html'));
     if (prevTab) {
       bm.switchTab(prevTab.id);
-      const url2 = await handleMetaCommand('url', [], bm, async () => {});
+      const url2 = await handleMeta('url', []);
       expect(url2).toContain('/basic.html');
     }
 
@@ -1605,24 +1437,14 @@ describe('Cookie import', () => {
   });
 
   test('cookie-import throws on file not found', async () => {
-    try {
-      await handleWriteCommand('cookie-import', ['/tmp/nonexistent-cookies.json'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('File not found');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', ['/tmp/nonexistent-cookies.json'], bm), 'File not found');
   });
 
   test('cookie-import throws on invalid JSON', async () => {
     const tempFile = '/tmp/browse-test-cookies-bad.json';
     fs.writeFileSync(tempFile, 'not json {{{');
 
-    try {
-      await handleWriteCommand('cookie-import', [tempFile], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Invalid JSON');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', [tempFile], bm), 'Invalid JSON');
 
     fs.unlinkSync(tempFile);
   });
@@ -1631,12 +1453,7 @@ describe('Cookie import', () => {
     const tempFile = '/tmp/browse-test-cookies-obj.json';
     fs.writeFileSync(tempFile, '{"name": "not-an-array"}');
 
-    try {
-      await handleWriteCommand('cookie-import', [tempFile], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('JSON array');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', [tempFile], bm), 'JSON array');
 
     fs.unlinkSync(tempFile);
   });
@@ -1646,23 +1463,13 @@ describe('Cookie import', () => {
     const tempFile = '/tmp/browse-test-cookies-noname.json';
     fs.writeFileSync(tempFile, JSON.stringify([{ value: 'no-name' }]));
 
-    try {
-      await handleWriteCommand('cookie-import', [tempFile], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('name');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', [tempFile], bm), 'name');
 
     fs.unlinkSync(tempFile);
   });
 
   test('cookie-import no arg throws', async () => {
-    try {
-      await handleWriteCommand('cookie-import', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', [], bm), 'Usage');
   });
 });
 
@@ -1732,57 +1539,32 @@ describe('Sensitive value redaction', () => {
 describe('Path traversal prevention', () => {
   test('screenshot rejects path outside safe dirs', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['/etc/evil.png'], bm, () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleMeta('screenshot', ['/etc/evil.png']), 'Path must be within');
   });
 
   test('screenshot allows /tmp path', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    const result = await handleMetaCommand('screenshot', ['/tmp/test-safe.png'], bm, () => {});
+    const result = await handleMeta('screenshot', ['/tmp/test-safe.png']);
     expect(result).toContain('Screenshot saved');
     try { fs.unlinkSync('/tmp/test-safe.png'); } catch {}
   });
 
   test('pdf rejects path outside safe dirs', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('pdf', ['/home/evil.pdf'], bm, () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleMeta('pdf', ['/home/evil.pdf']), 'Path must be within');
   });
 
   test('responsive rejects path outside safe dirs', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('responsive', ['/var/evil'], bm, () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleMeta('responsive', ['/var/evil']), 'Path must be within');
   });
 
   test('eval rejects path traversal with ..', async () => {
-    try {
-      await handleReadCommand('eval', ['../../etc/passwd'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleReadCommand('eval', ['../../etc/passwd'], bm), 'Path must be within');
   });
 
   test('eval rejects absolute path outside safe dirs', async () => {
-    try {
-      await handleReadCommand('eval', ['/etc/passwd'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleReadCommand('eval', ['/etc/passwd'], bm), 'Path must be within');
   });
 
   test('eval allows /tmp path', async () => {
@@ -1798,43 +1580,26 @@ describe('Path traversal prevention', () => {
 
   test('screenshot rejects /tmpevil prefix collision', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['/tmpevil/steal.png'], bm, () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleMeta('screenshot', ['/tmpevil/steal.png']), 'Path must be within');
   });
 
   test('cookie-import rejects path traversal', async () => {
-    try {
-      await handleWriteCommand('cookie-import', ['../../etc/shadow'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      // Traversal blocked by safe-directory check (#707) or explicit .. check
-      expect(err.message).toMatch(/Path must be within|Path traversal/);
-    }
+    // Traversal blocked by safe-directory check (#707) or explicit .. check
+    await expectRejects(
+      () => handleWriteCommand('cookie-import', ['../../etc/shadow'], bm),
+      /Path must be within|Path traversal/
+    );
   });
 
   test('cookie-import rejects absolute path outside safe dirs', async () => {
-    try {
-      await handleWriteCommand('cookie-import', ['/etc/passwd'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await expectRejects(() => handleWriteCommand('cookie-import', ['/etc/passwd'], bm), 'Path must be within');
   });
 
   test('snapshot -a -o rejects path outside safe dirs', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     // First get a snapshot so refs exist
-    await handleMetaCommand('snapshot', ['-i'], bm, () => {});
-    try {
-      await handleMetaCommand('snapshot', ['-a', '-o', '/etc/evil.png'], bm, () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Path must be within');
-    }
+    await handleMeta('snapshot', ['-i']);
+    await expectRejects(() => handleMeta('snapshot', ['-a', '-o', '/etc/evil.png']), 'Path must be within');
   });
 });
 
@@ -1851,7 +1616,7 @@ describe('Chain with cookie-import', () => {
       const commands = JSON.stringify([
         ['cookie-import', tmpCookies],
       ]);
-      const result = await handleMetaCommand('chain', [commands], bm, async () => {});
+      const result = await handleMeta('chain', [commands]);
       expect(result).toContain('[cookie-import]');
       expect(result).toContain('Loaded 1 cookie');
     } finally {
@@ -1896,11 +1661,9 @@ describe('Network idle', () => {
 
 describe('Chain pipe format', () => {
   test('pipe-delimited commands work', async () => {
-    const result = await handleMetaCommand(
+    const result = await handleMeta(
       'chain',
-      [`goto ${baseUrl}/basic.html | js document.title`],
-      bm,
-      async () => {}
+      [`goto ${baseUrl}/basic.html | js document.title`]
     );
     expect(result).toContain('[goto]');
     expect(result).toContain('[js]');
@@ -1908,11 +1671,9 @@ describe('Chain pipe format', () => {
   });
 
   test('pipe format with quoted args', async () => {
-    const result = await handleMetaCommand(
+    const result = await handleMeta(
       'chain',
-      [`goto ${baseUrl}/forms.html | fill #email "pipe@test.com"`],
-      bm,
-      async () => {}
+      [`goto ${baseUrl}/forms.html | fill #email "pipe@test.com"`]
     );
     expect(result).toContain('[fill]');
     expect(result).toContain('Filled');
@@ -1926,17 +1687,15 @@ describe('Chain pipe format', () => {
       ['goto', baseUrl + '/basic.html'],
       ['js', 'document.title'],
     ]);
-    const result = await handleMetaCommand('chain', [commands], bm, async () => {});
+    const result = await handleMeta('chain', [commands]);
     expect(result).toContain('[goto]');
     expect(result).toContain('Test Page - Basic');
   });
 
   test('pipe format with unknown command includes error', async () => {
-    const result = await handleMetaCommand(
+    const result = await handleMeta(
       'chain',
-      ['bogus command'],
-      bm,
-      async () => {}
+      ['bogus command']
     );
     expect(result).toContain('ERROR');
     expect(result).toContain('Unknown command: bogus');
@@ -1952,7 +1711,7 @@ describe('State persistence', () => {
     await handleWriteCommand('cookie', ['state_test=hello'], bm);
 
     // Save state
-    const saveResult = await handleMetaCommand('state', ['save', 'test-roundtrip'], bm, async () => {});
+    const saveResult = await handleMeta('state', ['save', 'test-roundtrip']);
     expect(saveResult).toContain('State saved');
     expect(saveResult).toContain('Cookies stored in plaintext');
 
@@ -1960,7 +1719,7 @@ describe('State persistence', () => {
     await handleWriteCommand('goto', [baseUrl + '/forms.html'], bm);
 
     // Load state — should restore to basic.html with cookie
-    const loadResult = await handleMetaCommand('state', ['load', 'test-roundtrip'], bm, async () => {});
+    const loadResult = await handleMeta('state', ['load', 'test-roundtrip']);
     expect(loadResult).toContain('State loaded');
 
     // Verify we're back on basic.html
@@ -1976,16 +1735,11 @@ describe('State persistence', () => {
   });
 
   test('state save rejects invalid names', async () => {
-    try {
-      await handleMetaCommand('state', ['save', '../../evil'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('alphanumeric');
-    }
+    await expectRejects(() => handleMeta('state', ['save', '../../evil']), 'alphanumeric');
   });
 
   test('state save accepts valid names', async () => {
-    const result = await handleMetaCommand('state', ['save', 'my-state_1'], bm, async () => {});
+    const result = await handleMeta('state', ['save', 'my-state_1']);
     expect(result).toContain('State saved');
     // Clean up
     try {
@@ -1996,21 +1750,11 @@ describe('State persistence', () => {
   });
 
   test('state load rejects missing state', async () => {
-    try {
-      await handleMetaCommand('state', ['load', 'nonexistent-state-xyz'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('State not found');
-    }
+    await expectRejects(() => handleMeta('state', ['load', 'nonexistent-state-xyz']), 'State not found');
   });
 
   test('state requires action and name', async () => {
-    try {
-      await handleMetaCommand('state', [], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleMeta('state', []), 'Usage');
   });
 });
 
@@ -2025,7 +1769,7 @@ describe('Frame', () => {
     expect(mainTitle).toBe('Main Page');
 
     // Switch to iframe by CSS selector
-    const switchResult = await handleMetaCommand('frame', ['#test-frame'], bm, async () => {});
+    const switchResult = await handleMeta('frame', ['#test-frame']);
     expect(switchResult).toContain('Switched to frame');
 
     // Verify we can read iframe content
@@ -2033,7 +1777,7 @@ describe('Frame', () => {
     expect(frameTitle).toBe('Inside Frame');
 
     // Switch back to main
-    const mainResult = await handleMetaCommand('frame', ['main'], bm, async () => {});
+    const mainResult = await handleMeta('frame', ['main']);
     expect(mainResult).toBe('Switched to main frame');
 
     // Verify we're back on the main page
@@ -2043,41 +1787,31 @@ describe('Frame', () => {
 
   test('snapshot shows frame context header', async () => {
     await handleWriteCommand('goto', [baseUrl + '/iframe.html'], bm);
-    await handleMetaCommand('frame', ['#test-frame'], bm, async () => {});
+    await handleMeta('frame', ['#test-frame']);
 
-    const snap = await handleMetaCommand('snapshot', ['-i'], bm, async () => {});
+    const snap = await handleMeta('snapshot', ['-i']);
     expect(snap).toContain('[Context: iframe');
 
     // Clean up — return to main
-    await handleMetaCommand('frame', ['main'], bm, async () => {});
+    await handleMeta('frame', ['main']);
   });
 
   test('goto throws error when in frame context', async () => {
     await handleWriteCommand('goto', [baseUrl + '/iframe.html'], bm);
-    await handleMetaCommand('frame', ['#test-frame'], bm, async () => {});
+    await handleMeta('frame', ['#test-frame']);
 
-    try {
-      await handleWriteCommand('goto', ['https://example.com'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Cannot use goto inside a frame');
-    }
+    await expectRejects(() => handleWriteCommand('goto', ['https://example.com'], bm), 'Cannot use goto inside a frame');
 
-    await handleMetaCommand('frame', ['main'], bm, async () => {});
+    await handleMeta('frame', ['main']);
   });
 
   test('frame requires argument', async () => {
-    try {
-      await handleMetaCommand('frame', [], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toContain('Usage');
-    }
+    await expectRejects(() => handleMeta('frame', []), 'Usage');
   });
 
   test('fill works inside iframe', async () => {
     await handleWriteCommand('goto', [baseUrl + '/iframe.html'], bm);
-    await handleMetaCommand('frame', ['#test-frame'], bm, async () => {});
+    await handleMeta('frame', ['#test-frame']);
 
     const result = await handleWriteCommand('fill', ['#frame-input', 'hello from frame'], bm);
     expect(result).toContain('Filled');
@@ -2085,7 +1819,7 @@ describe('Frame', () => {
     const value = await handleReadCommand('js', ['document.getElementById("frame-input").value'], bm);
     expect(value).toBe('hello from frame');
 
-    await handleMetaCommand('frame', ['main'], bm, async () => {});
+    await handleMeta('frame', ['main']);
   });
 });
 
@@ -2122,53 +1856,39 @@ describe('load-html', () => {
   });
 
   test('load-html rejects missing file arg', async () => {
-    try {
-      await handleWriteCommand('load-html', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Usage: browse load-html/);
-    }
+    await expectRejects(() => handleWriteCommand('load-html', [], bm), /Usage: browse load-html/);
   });
 
   test('load-html rejects non-.html extension', async () => {
     const txtPath = path.join(tmpDir, `load-html-test-${Date.now()}.txt`);
     fs.writeFileSync(txtPath, '<html></html>');
     try {
-      await handleWriteCommand('load-html', [txtPath], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/does not appear to be HTML/);
+      await expectRejects(() => handleWriteCommand('load-html', [txtPath], bm), /does not appear to be HTML/);
     } finally {
       try { fs.unlinkSync(txtPath); } catch {}
     }
   });
 
   test('load-html rejects file outside safe dirs', async () => {
-    try {
-      await handleWriteCommand('load-html', ['/etc/passwd.html'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/must be under|not found|security policy/);
-    }
+    await expectRejects(
+      () => handleWriteCommand('load-html', ['/etc/passwd.html'], bm),
+      /must be under|not found|security policy/
+    );
   });
 
   test('load-html rejects missing file with actionable error', async () => {
-    try {
-      await handleWriteCommand('load-html', [path.join(tmpDir, 'does-not-exist.html')], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/not found|security policy/);
-    }
+    await expectRejects(
+      () => handleWriteCommand('load-html', [path.join(tmpDir, 'does-not-exist.html')], bm),
+      /not found|security policy/
+    );
   });
 
   test('load-html rejects directory target', async () => {
-    try {
-      await handleWriteCommand('load-html', [path.join(tmpDir, 'browse-test-notafile.html') + '/'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      // Either "not found" or "is a directory" — both valid rejections
-      expect(err.message).toMatch(/not found|directory|not a regular file|security policy/);
-    }
+    // Either "not found" or "is a directory" — both valid rejections
+    await expectRejects(
+      () => handleWriteCommand('load-html', [path.join(tmpDir, 'browse-test-notafile.html') + '/'], bm),
+      /not found|directory|not a regular file|security policy/
+    );
   });
 
   test('load-html rejects binary content disguised as .html', async () => {
@@ -2176,10 +1896,7 @@ describe('load-html', () => {
     // PNG magic bytes: 0x89 0x50 0x4E 0x47
     fs.writeFileSync(binPath, Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
     try {
-      await handleWriteCommand('load-html', [binPath], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/does not look like HTML/);
+      await expectRejects(() => handleWriteCommand('load-html', [binPath], bm), /does not look like HTML/);
     } finally {
       try { fs.unlinkSync(binPath); } catch {}
     }
@@ -2203,21 +1920,14 @@ describe('load-html', () => {
   });
 
   test('load-html rejects invalid --wait-until value', async () => {
-    try {
-      await handleWriteCommand('load-html', [fixturePath, '--wait-until', 'bogus'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Invalid --wait-until/);
-    }
+    await expectRejects(
+      () => handleWriteCommand('load-html', [fixturePath, '--wait-until', 'bogus'], bm),
+      /Invalid --wait-until/
+    );
   });
 
   test('load-html rejects unknown flag', async () => {
-    try {
-      await handleWriteCommand('load-html', [fixturePath, '--bogus'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Unknown flag/);
-    }
+    await expectRejects(() => handleWriteCommand('load-html', [fixturePath, '--bogus'], bm), /Unknown flag/);
   });
 });
 
@@ -2227,7 +1937,7 @@ describe('screenshot --selector', () => {
   test('--selector flag with output path captures element', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
     const p = `/tmp/browse-test-selector-${Date.now()}.png`;
-    const result = await handleMetaCommand('screenshot', ['--selector', '#title', p], bm, async () => {});
+    const result = await handleMeta('screenshot', ['--selector', '#title', p]);
     expect(result).toContain('Screenshot saved (element)');
     expect(fs.existsSync(p)).toBe(true);
     fs.unlinkSync(p);
@@ -2235,38 +1945,29 @@ describe('screenshot --selector', () => {
 
   test('--selector conflicts with positional selector', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--selector', '#title', '.other'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/conflicts with positional selector/);
-    }
+    await expectRejects(
+      () => handleMeta('screenshot', ['--selector', '#title', '.other']),
+      /conflicts with positional selector/
+    );
   });
 
   test('--selector conflicts with --clip', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--selector', '#title', '--clip', '0,0,100,100'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Cannot use --clip with a selector/);
-    }
+    await expectRejects(
+      () => handleMeta('screenshot', ['--selector', '#title', '--clip', '0,0,100,100']),
+      /Cannot use --clip with a selector/
+    );
   });
 
   test('--selector with --base64 returns element base64', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    const result = await handleMetaCommand('screenshot', ['--selector', '#title', '--base64'], bm, async () => {});
+    const result = await handleMeta('screenshot', ['--selector', '#title', '--base64']);
     expect(result).toMatch(/^data:image\/png;base64,/);
   });
 
   test('--selector missing value throws', async () => {
     await handleWriteCommand('goto', [baseUrl + '/basic.html'], bm);
-    try {
-      await handleMetaCommand('screenshot', ['--selector'], bm, async () => {});
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Usage: screenshot --selector/);
-    }
+    await expectRejects(() => handleMeta('screenshot', ['--selector']), /Usage: screenshot --selector/);
   });
 });
 
@@ -2280,7 +1981,7 @@ describe('viewport --scale', () => {
       await handleWriteCommand('viewport', ['200x200', '--scale', '2'], bm);
       await handleWriteCommand('load-html', [tmpFix], bm);
       const p = `/tmp/scale-${Date.now()}.png`;
-      await handleMetaCommand('screenshot', ['--selector', '#box', p], bm, async () => {});
+      await handleMeta('screenshot', ['--selector', '#box', p]);
       // Parse PNG IHDR (bytes 16-23 are width/height big-endian u32)
       const buf = fs.readFileSync(p);
       const w = buf.readUInt32BE(16);
@@ -2306,45 +2007,20 @@ describe('viewport --scale', () => {
   });
 
   test('--scale non-finite (NaN) throws', async () => {
-    try {
-      await handleWriteCommand('viewport', ['100x100', '--scale', 'abc'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/not a finite number/);
-    }
+    await expectRejects(() => handleWriteCommand('viewport', ['100x100', '--scale', 'abc'], bm), /not a finite number/);
   });
 
   test('--scale out of range throws', async () => {
-    try {
-      await handleWriteCommand('viewport', ['100x100', '--scale', '4'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/between 1 and 3/);
-    }
-    try {
-      await handleWriteCommand('viewport', ['100x100', '--scale', '0.5'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/between 1 and 3/);
-    }
+    await expectRejects(() => handleWriteCommand('viewport', ['100x100', '--scale', '4'], bm), /between 1 and 3/);
+    await expectRejects(() => handleWriteCommand('viewport', ['100x100', '--scale', '0.5'], bm), /between 1 and 3/);
   });
 
   test('--scale missing value throws', async () => {
-    try {
-      await handleWriteCommand('viewport', ['--scale'], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/missing value/);
-    }
+    await expectRejects(() => handleWriteCommand('viewport', ['--scale'], bm), /missing value/);
   });
 
   test('viewport with neither arg nor flag throws usage', async () => {
-    try {
-      await handleWriteCommand('viewport', [], bm);
-      expect(true).toBe(false);
-    } catch (err: any) {
-      expect(err.message).toMatch(/Usage: browse viewport/);
-    }
+    await expectRejects(() => handleWriteCommand('viewport', [], bm), /Usage: browse viewport/);
   });
 });
 
@@ -2414,14 +2090,14 @@ describe('Command aliases', () => {
 
   test('setcontent alias routes to load-html via chain', async () => {
     // Chain canonicalizes aliases end-to-end; verifies the dispatch path
-    const result = await handleMetaCommand('chain', [JSON.stringify([['setcontent', aliasFix]])], bm, async () => {});
+    const result = await handleMeta('chain', [JSON.stringify([['setcontent', aliasFix]])]);
     expect(result).toContain('Loaded HTML:');
     const text = await handleReadCommand('text', [], bm);
     expect(text).toContain('alias routing ok');
   });
 
   test('set-content (hyphenated) alias also routes', async () => {
-    const result = await handleMetaCommand('chain', [JSON.stringify([['set-content', aliasFix]])], bm, async () => {});
+    const result = await handleMeta('chain', [JSON.stringify([['set-content', aliasFix]])]);
     expect(result).toContain('Loaded HTML:');
   });
 });

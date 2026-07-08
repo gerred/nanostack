@@ -31,33 +31,35 @@ describe('cross-model synthesis emit instructions', () => {
   });
 
   test('codex/SKILL.md.tmpl Step 2B (challenge) requires a synthesis Recommendation', () => {
-    const tmpl = fs.readFileSync(path.join(ROOT, 'codex', 'SKILL.md.tmpl'), 'utf-8');
-    const step2b = sliceBetween(tmpl, '## Step 2B:', '## Step 2C:');
+    const step2b = fs.readFileSync(path.join(ROOT, 'runtime', 'codex-challenge-mode.md'), 'utf-8');
     expect(step2b, 'Step 2B section not found in codex template').not.toBe('');
     expect(step2b).toMatch(/Synthesis recommendation \(REQUIRED\)/);
     expect(step2b).toMatch(/Recommendation:\s*<action>\s*because/);
   });
 
   test('codex/SKILL.md.tmpl Step 2C (consult) requires a synthesis Recommendation', () => {
-    const tmpl = fs.readFileSync(path.join(ROOT, 'codex', 'SKILL.md.tmpl'), 'utf-8');
-    const step2c = sliceBetween(tmpl, '## Step 2C:', '## Model & Reasoning');
+    const step2c = fs.readFileSync(path.join(ROOT, 'runtime', 'codex-consult-mode.md'), 'utf-8');
     expect(step2c, 'Step 2C section not found in codex template').not.toBe('');
     expect(step2c).toMatch(/Synthesis recommendation \(REQUIRED\)/);
     expect(step2c).toMatch(/Recommendation:\s*<action>\s*because/);
   });
 
-  test('scripts/resolvers/review.ts Claude adversarial subagent prompt requires Recommendation', () => {
-    const resolver = fs.readFileSync(path.join(ROOT, 'scripts', 'resolvers', 'review.ts'), 'utf-8');
+  test('adversarial runtime Claude subagent prompts require Recommendation', () => {
     // The Claude subagent prompt must instruct the model to emit a final
     // canonical Recommendation line.
-    expect(resolver).toMatch(/Claude adversarial subagent[\s\S]+?Recommendation:\s*<action>\s*because/);
+    for (const file of ['review-adversarial-step.md', 'ship-adversarial-step.md']) {
+      const resolver = fs.readFileSync(path.join(ROOT, 'runtime', file), 'utf-8');
+      expect(resolver).toMatch(/Claude Adversarial Subagent[\s\S]+?Recommendation:\s*<action>\s*because/);
+    }
   });
 
-  test('scripts/resolvers/review.ts Codex adversarial command requires Recommendation', () => {
-    const resolver = fs.readFileSync(path.join(ROOT, 'scripts', 'resolvers', 'review.ts'), 'utf-8');
+  test('adversarial runtime Codex commands require Recommendation', () => {
     // The codex exec command's prompt string must include the emit
     // instruction. Match within the codex adversarial section.
-    expect(resolver).toMatch(/Codex adversarial challenge[\s\S]+?Recommendation:\s*<action>\s*because/);
+    for (const file of ['review-adversarial-step.md', 'ship-adversarial-step.md']) {
+      const resolver = fs.readFileSync(path.join(ROOT, 'runtime', file), 'utf-8');
+      expect(resolver).toMatch(/Codex Adversarial Challenge[\s\S]+?Recommendation:\s*<action>\s*because/);
+    }
   });
 });
 

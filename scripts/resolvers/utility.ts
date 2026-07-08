@@ -1,5 +1,15 @@
 import type { TemplateContext } from './types';
 
+type RuntimeSectionOptions = {
+  section: string;
+  error: string;
+  runtime: string;
+};
+
+export function generateRuntimeSection(ctx: TemplateContext, options: RuntimeSectionOptions): string {
+  return `Run: \`${ctx.paths.binDir}/gstack-skill-guidance -x ${options.section} 2>/dev/null || echo "${options.error}"\``;
+}
+
 export function generateSlugEval(ctx: TemplateContext): string {
   return `eval "$(${ctx.paths.binDir}/gstack-slug 2>/dev/null)"`;
 }
@@ -8,45 +18,27 @@ export function generateSlugSetup(ctx: TemplateContext): string {
   return `eval "$(${ctx.paths.binDir}/gstack-slug 2>/dev/null)" && mkdir -p ~/.gstack/projects/$SLUG`;
 }
 
-export function generateBaseBranchDetect(_ctx: TemplateContext): string {
+export function generateBaseBranchDetect(ctx: TemplateContext): string {
   return `## Step 0: Detect platform and base branch
-
-First, detect the git hosting platform from the remote URL:
-
-\`\`\`bash
-git remote get-url origin 2>/dev/null
-\`\`\`
-
-- If the URL contains "github.com" → platform is **GitHub**
-- If the URL contains "gitlab" → platform is **GitLab**
-- Otherwise, check CLI availability:
-  - \`gh auth status 2>/dev/null\` succeeds → platform is **GitHub** (covers GitHub Enterprise)
-  - \`glab auth status 2>/dev/null\` succeeds → platform is **GitLab** (covers self-hosted)
-  - Neither → **unknown** (use git-native commands only)
-
-Determine which branch this PR/MR targets, or the repo's default branch if no
-PR/MR exists. Use the result as "the base branch" in all subsequent steps.
-
-**If GitHub:**
-1. \`gh pr view --json baseRefName -q .baseRefName\` — if succeeds, use it
-2. \`gh repo view --json defaultBranchRef -q .defaultBranchRef.name\` — if succeeds, use it
-
-**If GitLab:**
-1. \`glab mr view -F json 2>/dev/null\` and extract the \`target_branch\` field — if succeeds, use it
-2. \`glab repo view -F json 2>/dev/null\` and extract the \`default_branch\` field — if succeeds, use it
-
-**Git-native fallback (if unknown platform, or CLI commands fail):**
-1. \`git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||'\`
-2. If that fails: \`git rev-parse --verify origin/main 2>/dev/null\` → use \`main\`
-3. If that fails: \`git rev-parse --verify origin/master 2>/dev/null\` → use \`master\`
-
-If all fail, fall back to \`main\`.
-
-Print the detected base branch name. In every subsequent \`git diff\`, \`git log\`,
-\`git fetch\`, \`git merge\`, and PR/MR creation command, substitute the detected
-branch name wherever the instructions say "the base branch" or \`<default>\`.
+Run: \`BASE_BRANCH="$(${ctx.paths.binDir}/gstack-base-branch 2>/dev/null || echo main)"; echo "$BASE_BRANCH"\`; use as "the base branch". Order: GitHub/GitLab PR/MR target, repo default, \`origin/HEAD\`, \`origin/main\`, \`origin/master\`, \`main\`.
 
 ---`;
+}
+
+export function generateGstackUpgradeFlow(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'gstack-upgrade-flow',
+    error: 'GSTACK_UPGRADE_FLOW_ERROR',
+    runtime: 'gstack-upgrade-flow.md',
+  });
+}
+
+export function generateOpenGstackBrowserUserGuide(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'open-gstack-browser-user-guide',
+    error: 'OPEN_GSTACK_BROWSER_USER_GUIDE_ERROR',
+    runtime: 'open-gstack-browser-user-guide.md',
+  });
 }
 
 export function generateDeployBootstrap(_ctx: TemplateContext): string {
@@ -86,284 +78,765 @@ in the decision tree below.
 If you want to persist deploy settings for future runs, suggest the user run \`/setup-deploy\`.`;
 }
 
-export function generateQAMethodology(_ctx: TemplateContext): string {
-  return `## Modes
+export function generateLandDeployFirstRun(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'land-deploy-first-run',
+    error: 'LAND_DEPLOY_FIRST_RUN_ERROR',
+    runtime: 'land-deploy-first-run.md',
+  });
+}
 
-### Diff-aware (automatic when on a feature branch with no URL)
+export function generateLandDeployReadinessGate(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'land-deploy-readiness-gate',
+    error: 'LAND_DEPLOY_READINESS_GATE_ERROR',
+    runtime: 'land-deploy-readiness-gate.md',
+  });
+}
 
-This is the **primary mode** for developers verifying their work. When the user says \`/qa\` without a URL and the repo is on a feature branch, automatically:
+export function generateLandDeployVersionDrift(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'land-deploy-version-drift',
+    error: 'LAND_DEPLOY_VERSION_DRIFT_ERROR',
+    runtime: 'land-deploy-version-drift.md',
+  });
+}
 
-1. **Analyze the branch diff** to understand what changed:
-   \`\`\`bash
-   git diff main...HEAD --name-only
-   git log main..HEAD --oneline
-   \`\`\`
+export function generateLandDeployMerge(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'land-deploy-merge',
+    error: 'LAND_DEPLOY_MERGE_ERROR',
+    runtime: 'land-deploy-merge.md',
+  });
+}
 
-2. **Identify affected pages/routes** from the changed files:
-   - Controller/route files → which URL paths they serve
-   - View/template/component files → which pages render them
-   - Model/service files → which pages use those models (check controllers that reference them)
-   - CSS/style files → which pages include those stylesheets
-   - API endpoints → test them directly with \`$B js "await fetch('/api/...')"\`
-   - Static pages (markdown, HTML) → navigate to them directly
+export function generateLandDeployExecution(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'land-deploy-execution',
+    error: 'LAND_DEPLOY_EXECUTION_ERROR',
+    runtime: 'land-deploy-execution.md',
+  });
+}
 
-   **If no obvious pages/routes are identified from the diff:** Do not skip browser testing. The user invoked /qa because they want browser-based verification. Fall back to Quick mode — navigate to the homepage, follow the top 5 navigation targets, check console for errors, and test any interactive elements found. Backend, config, and infrastructure changes affect app behavior — always verify the app still works.
-
-3. **Detect the running app** — check common local dev ports:
-   \`\`\`bash
-   $B goto http://localhost:3000 2>/dev/null && echo "Found app on :3000" || \\
-   $B goto http://localhost:4000 2>/dev/null && echo "Found app on :4000" || \\
-   $B goto http://localhost:8080 2>/dev/null && echo "Found app on :8080"
-   \`\`\`
-   If no local app is found, check for a staging/preview URL in the PR or environment. If nothing works, ask the user for the URL.
-
-4. **Test each affected page/route:**
-   - Navigate to the page
-   - Take a screenshot
-   - Check console for errors
-   - If the change was interactive (forms, buttons, flows), test the interaction end-to-end
-   - Use \`snapshot -D\` before and after actions to verify the change had the expected effect
-
-5. **Cross-reference with commit messages and PR description** to understand *intent* — what should the change do? Verify it actually does that.
-
-6. **Check TODOS.md** (if it exists) for known bugs or issues related to the changed files. If a TODO describes a bug that this branch should fix, add it to your test plan. If you find a new bug during QA that isn't in TODOS.md, note it in the report.
-
-7. **Report findings** scoped to the branch changes:
-   - "Changes tested: N pages/routes affected by this branch"
-   - For each: does it work? Screenshot evidence.
-   - Any regressions on adjacent pages?
-
-**If the user provides a URL with diff-aware mode:** Use that URL as the base but still scope testing to the changed files.
-
-### Full (default when URL is provided)
-Systematic exploration. Visit every reachable page. Document 5-10 well-evidenced issues. Produce health score. Takes 5-15 minutes depending on app size.
-
-### Quick (\`--quick\`)
-30-second smoke test. Visit homepage + top 5 navigation targets. Check: page loads? Console errors? Broken links? Produce health score. No detailed issue documentation.
-
-### Regression (\`--regression <baseline>\`)
-Run full mode, then load \`baseline.json\` from a previous run. Diff: which issues are fixed? Which are new? What's the score delta? Append regression section to report.
-
----
-
-## Workflow
-
-### Phase 1: Initialize
-
-1. Find browse binary (see Setup above)
-2. Create output directories
-3. Copy report template from \`qa/templates/qa-report-template.md\` to output dir
-4. Start timer for duration tracking
-
-### Phase 2: Authenticate (if needed)
-
-**If the user specified auth credentials:**
+export function generateOfficeHoursResourcePool(ctx: TemplateContext): string {
+  return `Load Founder Resources before selecting resources:
 
 \`\`\`bash
-$B goto <login-url>
-$B snapshot -i                    # find the login form
-$B fill @e3 "user@example.com"
-$B fill @e4 "[REDACTED]"         # NEVER include real passwords in report
-$B click @e5                      # submit
-$B snapshot -D                    # verify login succeeded
+${ctx.paths.binDir}/gstack-skill-guidance -x office-hours-resources 2>/dev/null || echo "OFFICE_HOURS_RESOURCES_ERROR"
 \`\`\`
 
-**If the user provided a cookie file:**
+Use output pool plus selection/dedup rules.`;
+}
+
+export function generateOfficeHoursContextGathering(ctx: TemplateContext): string {
+  return `Load Phase 1 context before the goal AskUserQuestion:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-context-gathering',
+    error: 'OFFICE_HOURS_CONTEXT_GATHERING_ERROR',
+    runtime: 'office-hours-context-gathering.md',
+  })}`;
+}
+
+export function generateOfficeHoursStartupDiagnostic(ctx: TemplateContext): string {
+  return `On Startup mode, load Phase 2A operating principles before output:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-startup-diagnostic',
+    error: 'OFFICE_HOURS_STARTUP_DIAGNOSTIC_ERROR',
+    runtime: 'office-hours-startup-diagnostic.md',
+  })}`;
+}
+
+export function generateOfficeHoursBuilderMode(ctx: TemplateContext): string {
+  return `On Builder mode, load Phase 2B operating principles before output:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-builder-mode',
+    error: 'OFFICE_HOURS_BUILDER_MODE_ERROR',
+    runtime: 'office-hours-builder-mode.md',
+  })}`;
+}
+
+export function generateOfficeHoursDiscovery(ctx: TemplateContext): string {
+  return `After Phase 2 captures the problem:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-discovery',
+    error: 'OFFICE_HOURS_DISCOVERY_ERROR',
+    runtime: 'office-hours-discovery.md',
+  })}`;
+}
+
+export function generateOfficeHoursPremiseChallenge(ctx: TemplateContext): string {
+  return `Before proposing solutions, load Phase 3 premise challenge:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-premise-challenge',
+    error: 'OFFICE_HOURS_PREMISE_CHALLENGE_ERROR',
+    runtime: 'office-hours-premise-challenge.md',
+  })}`;
+}
+
+export function generateOfficeHoursAlternatives(ctx: TemplateContext): string {
+  return `## Phase 4: Alternatives Generation
+
+Before generating approaches:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-alternatives',
+    error: 'OFFICE_HOURS_ALTERNATIVES_ERROR',
+    runtime: 'office-hours-alternatives.md',
+  })}`;
+}
+
+export function generateOfficeHoursFounderSignals(ctx: TemplateContext): string {
+  return `## Phase 4.5: Founder Signal Synthesis
+
+Before Phase 5:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-founder-signals',
+    error: 'OFFICE_HOURS_FOUNDER_SIGNALS_ERROR',
+    runtime: 'office-hours-founder-signals.md',
+  })}`;
+}
+
+export function generateOfficeHoursDesignDocTemplates(ctx: TemplateContext): string {
+  return `Load design-doc templates before writing Phase 5:
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-design-doc-templates',
+    error: 'OFFICE_HOURS_DESIGN_DOC_TEMPLATES_ERROR',
+    runtime: 'office-hours-design-doc-templates.md',
+  })}`;
+}
+
+export function generateOfficeHoursClosing(ctx: TemplateContext): string {
+  return `## Phase 6: Handoff
+
+${generateRuntimeSection(ctx, {
+    section: 'office-hours-closing',
+    error: 'OFFICE_HOURS_CLOSING_ERROR',
+    runtime: 'office-hours-closing.md',
+  })}`;
+}
+
+export function generatePlanCeoReviewSections(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-ceo-review-sections',
+    error: 'PLAN_CEO_REVIEW_SECTIONS_ERROR',
+    runtime: 'plan-ceo-review-sections.md',
+  });
+}
+
+export function generatePlanCeoPrinciples(ctx: TemplateContext): string {
+  return `Load the CEO review principles before Step 0:
+
+${generateRuntimeSection(ctx, {
+    section: 'plan-ceo-principles',
+    error: 'PLAN_CEO_PRINCIPLES_ERROR',
+    runtime: 'plan-ceo-principles.md',
+  })}`;
+}
+
+export function generatePlanCeoPreReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-ceo-pre-review',
+    error: 'PLAN_CEO_PRE_REVIEW_ERROR',
+    runtime: 'plan-ceo-pre-review.md',
+  });
+}
+
+export function generatePlanCeoContextScan(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-ceo-context-scan',
+    error: 'PLAN_CEO_CONTEXT_SCAN_ERROR',
+    runtime: 'plan-ceo-context-scan.md',
+  });
+}
+
+export function generatePlanCeoScopeChallenge(ctx: TemplateContext): string {
+  return `Before Step 0D-POST, load this before expansion proposals; lead with felt experience, then close with effort/impact:
+
+${generateRuntimeSection(ctx, {
+    section: 'plan-ceo-scope-challenge',
+    error: 'PLAN_CEO_SCOPE_CHALLENGE_ERROR',
+    runtime: 'plan-ceo-scope-challenge.md',
+  })}`;
+}
+
+export function generatePlanCeoPersistPlan(ctx: TemplateContext): string {
+  return `For EXPANSION and SELECTIVE EXPANSION only, after opt-in/cherry-pick:
+
+${generateRuntimeSection(ctx, {
+    section: 'plan-ceo-persist-plan',
+    error: 'PLAN_CEO_PERSIST_PLAN_ERROR',
+    runtime: 'plan-ceo-persist-plan.md',
+  })}`;
+}
+
+export function generatePlanCeoModeSelection(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-ceo-mode-selection',
+    error: 'PLAN_CEO_MODE_SELECTION_ERROR',
+    runtime: 'plan-ceo-mode-selection.md',
+  });
+}
+
+export function generatePlanCeoOutputNextSteps(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-ceo-output-next-steps',
+    error: 'PLAN_CEO_OUTPUT_NEXT_STEPS_ERROR',
+    runtime: 'plan-ceo-output-next-steps.md',
+  });
+}
+
+export function generatePlanDevexPreReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-devex-pre-review',
+    error: 'PLAN_DEVEX_PRE_REVIEW_ERROR',
+    runtime: 'plan-devex-pre-review.md',
+  });
+}
+
+export function generatePlanDevexInvestigation(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-devex-investigation',
+    error: 'PLAN_DEVEX_INVESTIGATION_ERROR',
+    runtime: 'plan-devex-investigation.md',
+  });
+}
+
+export function generatePlanDevexRatingQuestions(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-devex-rating-questions',
+    error: 'PLAN_DEVEX_RATING_QUESTIONS_ERROR',
+    runtime: 'plan-devex-rating-questions.md',
+  });
+}
+
+export function generatePlanDevexReviewPasses(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-devex-review-passes',
+    error: 'PLAN_DEVEX_REVIEW_PASSES_ERROR',
+    runtime: 'plan-devex-review-passes.md',
+  });
+}
+
+export function generatePlanDevexOutputNextSteps(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-devex-output-next-steps',
+    error: 'PLAN_DEVEX_OUTPUT_NEXT_STEPS_ERROR',
+    runtime: 'plan-devex-output-next-steps.md',
+  });
+}
+
+export function generatePlanDesignVisualMockups(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-visual-mockups',
+    error: 'PLAN_DESIGN_VISUAL_MOCKUPS_ERROR',
+    runtime: 'plan-design-visual-mockups.md',
+  });
+}
+
+export function generatePlanDesignPreReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-pre-review',
+    error: 'PLAN_DESIGN_PRE_REVIEW_ERROR',
+    runtime: 'plan-design-pre-review.md',
+  });
+}
+
+export function generatePlanDesignScopeAssessment(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-scope-assessment',
+    error: 'PLAN_DESIGN_SCOPE_ASSESSMENT_ERROR',
+    runtime: 'plan-design-scope-assessment.md',
+  });
+}
+
+export function generatePlanDesignMockupOutcome(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-mockup-outcome',
+    error: 'PLAN_DESIGN_MOCKUP_OUTCOME_ERROR',
+    runtime: 'plan-design-mockup-outcome.md',
+  });
+}
+
+export function generatePlanDesignReviewPasses(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-review-passes',
+    error: 'PLAN_DESIGN_REVIEW_PASSES_ERROR',
+    runtime: 'plan-design-review-passes.md',
+  });
+}
+
+export function generatePlanDesignOutputContract(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-output-contract',
+    error: 'PLAN_DESIGN_OUTPUT_CONTRACT_ERROR',
+    runtime: 'plan-design-output-contract.md',
+  });
+}
+
+export function generatePlanDesignNextSteps(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-design-next-steps',
+    error: 'PLAN_DESIGN_NEXT_STEPS_ERROR',
+    runtime: 'plan-design-next-steps.md',
+  });
+}
+
+export function generatePlanEngPreReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-eng-pre-review',
+    error: 'PLAN_ENG_PRE_REVIEW_ERROR',
+    runtime: 'plan-eng-pre-review.md',
+  });
+}
+
+export function generatePlanEngScopeChallenge(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-eng-scope-challenge',
+    error: 'PLAN_ENG_SCOPE_CHALLENGE_ERROR',
+    runtime: 'plan-eng-scope-challenge.md',
+  });
+}
+
+export function generatePlanEngQuestionRules(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-eng-question-rules',
+    error: 'PLAN_ENG_QUESTION_RULES_ERROR',
+    runtime: 'plan-eng-question-rules.md',
+  });
+}
+
+export function generatePlanEngReviewSections(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-eng-review-sections',
+    error: 'PLAN_ENG_REVIEW_SECTIONS_ERROR',
+    runtime: 'plan-eng-review-sections.md',
+  });
+}
+
+export function generatePlanEngOutputNextSteps(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'plan-eng-output-next-steps',
+    error: 'PLAN_ENG_OUTPUT_NEXT_STEPS_ERROR',
+    runtime: 'plan-eng-output-next-steps.md',
+  });
+}
+
+export function generateShipVersionBump(ctx: TemplateContext): string {
+  return `## Step 12: Version bump
+
+${generateRuntimeSection(ctx, {
+    section: 'ship-version-bump',
+    error: 'SHIP_VERSION_BUMP_ERROR',
+    runtime: 'ship-version-bump.md',
+  })}`;
+}
+
+export function generateShipDistributionPipeline(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-distribution-pipeline',
+    error: 'SHIP_DISTRIBUTION_PIPELINE_ERROR',
+    runtime: 'ship-distribution-pipeline.md',
+  });
+}
+
+export function generateShipGreptileReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-greptile-review',
+    error: 'SHIP_GREPTILE_REVIEW_ERROR',
+    runtime: 'ship-greptile-review.md',
+  });
+}
+
+export function generateShipPlanCompletionAudit(ctx: TemplateContext): string {
+  return `## Step 8: Plan Completion Audit
+
+${generateRuntimeSection(ctx, {
+    section: 'ship-plan-completion-audit',
+    error: 'SHIP_PLAN_COMPLETION_AUDIT_ERROR',
+    runtime: 'ship-plan-completion-audit.md',
+  })}`;
+}
+
+export function generateShipCoverageAudit(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-coverage-audit',
+    error: 'SHIP_COVERAGE_AUDIT_ERROR',
+    runtime: 'ship-coverage-audit.md',
+  });
+}
+
+export function generateShipPrelandingReview(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-prelanding-review',
+    error: 'SHIP_PRELANDING_REVIEW_ERROR',
+    runtime: 'ship-prelanding-review.md',
+  });
+}
+
+export function generateShipBisectableCommits(ctx: TemplateContext): string {
+  return `${generateRuntimeSection(ctx, {
+    section: 'ship-bisectable-commits',
+    error: 'SHIP_BISECTABLE_COMMITS_ERROR',
+    runtime: 'ship-bisectable-commits.md',
+  })}
+
+Host-specific co-author trailer for the final VERSION/CHANGELOG/TODOS commit:
+\`${generateCoAuthorTrailer(ctx)}\`
+
+Substitute this trailer for <HOST_CO_AUTHOR_TRAILER_FROM_LOADER>.`;
+}
+
+export function generateShipVerificationGate(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-verification-gate',
+    error: 'SHIP_VERIFICATION_GATE_ERROR',
+    runtime: 'ship-verification-gate.md',
+  });
+}
+
+export function generateShipPush(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-push',
+    error: 'SHIP_PUSH_ERROR',
+    runtime: 'ship-push.md',
+  });
+}
+
+export function generateShipFinalization(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'ship-finalization',
+    error: 'SHIP_FINALIZATION_ERROR',
+    runtime: 'ship-finalization.md',
+  });
+}
+
+export function generateRetroGlobalMode(ctx: TemplateContext): string {
+  return `Global Retrospective Mode runtime:
 
 \`\`\`bash
-$B cookie-import cookies.json
-$B goto <target-url>
+${ctx.paths.binDir}/gstack-skill-guidance -x retro-global-mode 2>/dev/null || echo "RETRO_GLOBAL_MODE_ERROR"
 \`\`\`
 
-**If 2FA/OTP is required:** Ask the user for the code and wait.
+Follow output for \`/retro global\` and \`/retro global <window>\`.`;
+}
 
-**If CAPTCHA blocks you:** Tell the user: "Please complete the CAPTCHA in the browser, then tell me to continue."
-
-### Phase 3: Orient
-
-Get a map of the application:
+export function generateRetroRepoMode(ctx: TemplateContext): string {
+  return `Standard Repo Retrospective Mode runtime:
 
 \`\`\`bash
-$B goto <target-url>
-$B snapshot -i -a -o "$REPORT_DIR/screenshots/initial.png"
-$B links                          # map navigation structure
-$B console --errors               # any errors on landing?
+${ctx.paths.binDir}/gstack-skill-guidance -x retro-repo-mode 2>/dev/null || echo "RETRO_REPO_MODE_ERROR"
 \`\`\`
 
-**Detect framework** (note in report metadata):
-- \`__next\` in HTML or \`_next/data\` requests → Next.js
-- \`csrf-token\` meta tag → Rails
-- \`wp-content\` in URLs → WordPress
-- Client-side routing with no page reloads → SPA
+Follow output for \`/retro\`, \`/retro <window>\`, \`/retro compare\`, and \`/retro compare <window>\`.`;
+}
 
-**For SPAs:** The \`links\` command may return few results because navigation is client-side. Use \`snapshot -i\` to find nav elements (buttons, menu items) instead.
+export function generateSetupGbrainSupabaseAutoProvision(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-supabase-auto-provision',
+    error: 'SETUP_GBRAIN_SUPABASE_AUTO_PROVISION_ERROR',
+    runtime: 'setup-gbrain-supabase-auto-provision.md',
+  });
+}
 
-### Phase 4: Explore
+export function generateSetupGbrainFlowControls(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-flow-controls',
+    error: 'SETUP_GBRAIN_FLOW_CONTROLS_ERROR',
+    runtime: 'setup-gbrain-flow-controls.md',
+  });
+}
 
-Visit pages systematically. At each page:
+export function generateSetupGbrainLocalInit(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-local-init',
+    error: 'SETUP_GBRAIN_LOCAL_INIT_ERROR',
+    runtime: 'setup-gbrain-local-init.md',
+  });
+}
 
-\`\`\`bash
-$B goto <page-url>
-$B snapshot -i -a -o "$REPORT_DIR/screenshots/page-name.png"
-$B console --errors
+export function generateSetupGbrainRemoteMcp(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-remote-mcp',
+    error: 'SETUP_GBRAIN_REMOTE_MCP_ERROR',
+    runtime: 'setup-gbrain-remote-mcp.md',
+  });
+}
+
+export function generateSetupGbrainMcpRegistration(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-mcp-registration',
+    error: 'SETUP_GBRAIN_MCP_REGISTRATION_ERROR',
+    runtime: 'setup-gbrain-mcp-registration.md',
+  });
+}
+
+export function generateSetupGbrainSyncIngest(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-sync-ingest',
+    error: 'SETUP_GBRAIN_SYNC_INGEST_ERROR',
+    runtime: 'setup-gbrain-sync-ingest.md',
+  });
+}
+
+export function generateSetupGbrainFinalization(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'setup-gbrain-finalization',
+    error: 'SETUP_GBRAIN_FINALIZATION_ERROR',
+    runtime: 'setup-gbrain-finalization.md',
+  });
+}
+
+export function generateAutoplanFinalGate(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'autoplan-final-gate',
+    error: 'AUTOPLAN_FINAL_GATE_ERROR',
+    runtime: 'autoplan-final-gate.md',
+  });
+}
+
+export function generateAutoplanIntakePreflight(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'autoplan-intake-preflight',
+    error: 'AUTOPLAN_INTAKE_PREFLIGHT_ERROR',
+    runtime: 'autoplan-intake-preflight.md',
+  });
+}
+
+export function generateAutoplanReviewPhases(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'autoplan-review-phases',
+    error: 'AUTOPLAN_REVIEW_PHASES_ERROR',
+    runtime: 'autoplan-review-phases.md',
+  });
+}
+
+export function generatePairAgentRemote(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'pair-agent-remote',
+    error: 'PAIR_AGENT_REMOTE_ERROR',
+    runtime: 'pair-agent-remote.md',
+  });
+}
+
+export function generatePairAgentReference(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'pair-agent-reference',
+    error: 'PAIR_AGENT_REFERENCE_ERROR',
+    runtime: 'pair-agent-reference.md',
+  });
+}
+
+export function generateBenchmarkAnalysisReporting(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'benchmark-analysis-reporting',
+    error: 'BENCHMARK_ANALYSIS_REPORTING_ERROR',
+    runtime: 'benchmark-analysis-reporting.md',
+  });
+}
+
+export function generateCanaryMonitoringReporting(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'canary-monitoring-reporting',
+    error: 'CANARY_MONITORING_REPORTING_ERROR',
+    runtime: 'canary-monitoring-reporting.md',
+  });
+}
+
+export function generateCsoFalsePositiveVerification(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'cso-false-positive-verification',
+    error: 'CSO_FALSE_POSITIVE_VERIFICATION_ERROR',
+    runtime: 'cso-false-positive-verification.md',
+  });
+}
+
+export function generateCsoOwaspStrideData(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'cso-owasp-stride-data',
+    error: 'CSO_OWASP_STRIDE_DATA_ERROR',
+    runtime: 'cso-owasp-stride-data.md',
+  });
+}
+
+export function generateCsoInfraSupplyChain(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'cso-infra-supply-chain',
+    error: 'CSO_INFRA_SUPPLY_CHAIN_ERROR',
+    runtime: 'cso-infra-supply-chain.md',
+  });
+}
+
+export function generateCsoAiSkillSupplyChain(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'cso-ai-skill-supply-chain',
+    error: 'CSO_AI_SKILL_SUPPLY_CHAIN_ERROR',
+    runtime: 'cso-ai-skill-supply-chain.md',
+  });
+}
+
+export function generateCsoReportSave(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'cso-report-save',
+    error: 'CSO_REPORT_SAVE_ERROR',
+    runtime: 'cso-report-save.md',
+  });
+}
+
+export function generateQaFixLoop(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-fix-loop',
+    error: 'QA_FIX_LOOP_ERROR',
+    runtime: 'qa-fix-loop.md',
+  });
+}
+
+export function generateQaSetup(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-setup',
+    error: 'QA_SETUP_ERROR',
+    runtime: 'qa-setup.md',
+  });
+}
+
+export function generateQaTriage(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-triage',
+    error: 'QA_TRIAGE_ERROR',
+    runtime: 'qa-triage.md',
+  });
+}
+
+export function generateQaFinalReporting(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-final-reporting',
+    error: 'QA_FINAL_REPORTING_ERROR',
+    runtime: 'qa-final-reporting.md',
+  });
+}
+
+export function generateQaOnlyReporting(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-only-reporting',
+    error: 'QA_ONLY_REPORTING_ERROR',
+    runtime: 'qa-only-reporting.md',
+  });
+}
+
+export function generateContextSaveFlow(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'context-save-flow',
+    error: 'CONTEXT_SAVE_FLOW_ERROR',
+    runtime: 'context-save-flow.md',
+  });
+}
+
+export function generateContextSaveListFlow(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'context-save-list-flow',
+    error: 'CONTEXT_SAVE_LIST_FLOW_ERROR',
+    runtime: 'context-save-list-flow.md',
+  });
+}
+
+export function generateContextRestoreFlow(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'context-restore-flow',
+    error: 'CONTEXT_RESTORE_FLOW_ERROR',
+    runtime: 'context-restore-flow.md',
+  });
+}
+
+export function generateDocumentReleaseFinalization(ctx: TemplateContext): string {
+  return `Use this co-author trailer if you create the docs commit:
+
+\`\`\`text
+${generateCoAuthorTrailer(ctx)}
 \`\`\`
 
-Then follow the **per-page exploration checklist** (see \`qa/references/issue-taxonomy.md\`):
+${generateRuntimeSection(ctx, {
+    section: 'document-release-finalization',
+    error: 'DOCUMENT_RELEASE_FINALIZATION_ERROR',
+    runtime: 'document-release-finalization.md',
+  })}`;
+}
 
-1. **Visual scan** — Look at the annotated screenshot for layout issues
-2. **Interactive elements** — Click buttons, links, controls. Do they work?
-3. **Forms** — Fill and submit. Test empty, invalid, edge cases
-4. **Navigation** — Check all paths in and out
-5. **States** — Empty state, loading, error, overflow
-6. **Console** — Any new JS errors after interactions?
-7. **Responsiveness** — Check mobile viewport if relevant:
-   \`\`\`bash
-   $B viewport 375x812
-   $B screenshot "$REPORT_DIR/screenshots/page-mobile.png"
-   $B viewport 1280x720
-   \`\`\`
+export function generateDocumentReleaseAudit(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'document-release-audit-workflow',
+    error: 'DOCUMENT_RELEASE_AUDIT_ERROR',
+    runtime: 'document-release-audit-workflow.md',
+  });
+}
 
-**Depth judgment:** Spend more time on core features (homepage, dashboard, checkout, search) and less on secondary pages (about, terms, privacy).
+export function generateDocumentReleaseMaintenance(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'document-release-maintenance',
+    error: 'DOCUMENT_RELEASE_MAINTENANCE_ERROR',
+    runtime: 'document-release-maintenance.md',
+  });
+}
 
-**Quick mode:** Only visit homepage + top 5 navigation targets from the Orient phase. Skip the per-page checklist — just check: loads? Console errors? Broken links visible?
+export function generateSkillifyProvenanceNaming(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'skillify-provenance-naming',
+    error: 'SKILLIFY_PROVENANCE_NAMING_ERROR',
+    runtime: 'skillify-provenance-naming.md',
+  });
+}
 
-### Phase 5: Document
+export function generateSkillifyArtifactSynthesis(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'skillify-artifact-synthesis',
+    error: 'SKILLIFY_ARTIFACT_SYNTHESIS_ERROR',
+    runtime: 'skillify-artifact-synthesis.md',
+  });
+}
 
-Document each issue **immediately when found** — don't batch them.
+export function generateSkillifyStageApproval(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'skillify-stage-approval',
+    error: 'SKILLIFY_STAGE_APPROVAL_ERROR',
+    runtime: 'skillify-stage-approval.md',
+  });
+}
 
-**Two evidence tiers:**
+export function generateSkillifyVerifyLimits(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'skillify-verify-limits',
+    error: 'SKILLIFY_VERIFY_LIMITS_ERROR',
+    runtime: 'skillify-verify-limits.md',
+  });
+}
 
-**Interactive bugs** (broken flows, dead buttons, form failures):
-1. Take a screenshot before the action
-2. Perform the action
-3. Take a screenshot showing the result
-4. Use \`snapshot -D\` to show what changed
-5. Write repro steps referencing screenshots
+export function generateScrapePrototypeFlow(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'scrape-prototype-flow',
+    error: 'SCRAPE_PROTOTYPE_FLOW_ERROR',
+    runtime: 'scrape-prototype-flow.md',
+  });
+}
 
-\`\`\`bash
-$B screenshot "$REPORT_DIR/screenshots/issue-001-step-1.png"
-$B click @e5
-$B screenshot "$REPORT_DIR/screenshots/issue-001-result.png"
-$B snapshot -D
-\`\`\`
+export function generateQAMethodology(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'qa-methodology',
+    error: 'QA_METHODOLOGY_ERROR',
+    runtime: 'qa-methodology.md',
+  });
+}
 
-**Static bugs** (typos, layout issues, missing images):
-1. Take a single annotated screenshot showing the problem
-2. Describe what's wrong
-
-\`\`\`bash
-$B snapshot -i -a -o "$REPORT_DIR/screenshots/issue-002.png"
-\`\`\`
-
-**Write each issue to the report immediately** using the template format from \`qa/templates/qa-report-template.md\`.
-
-### Phase 6: Wrap Up
-
-1. **Compute health score** using the rubric below
-2. **Write "Top 3 Things to Fix"** — the 3 highest-severity issues
-3. **Write console health summary** — aggregate all console errors seen across pages
-4. **Update severity counts** in the summary table
-5. **Fill in report metadata** — date, duration, pages visited, screenshot count, framework
-6. **Save baseline** — write \`baseline.json\` with:
-   \`\`\`json
-   {
-     "date": "YYYY-MM-DD",
-     "url": "<target>",
-     "healthScore": N,
-     "issues": [{ "id": "ISSUE-001", "title": "...", "severity": "...", "category": "..." }],
-     "categoryScores": { "console": N, "links": N, ... }
-   }
-   \`\`\`
-
-**Regression mode:** After writing the report, load the baseline file. Compare:
-- Health score delta
-- Issues fixed (in baseline but not current)
-- New issues (in current but not baseline)
-- Append the regression section to the report
-
----
-
-## Health Score Rubric
-
-Compute each category score (0-100), then take the weighted average.
-
-### Console (weight: 15%)
-- 0 errors → 100
-- 1-3 errors → 70
-- 4-10 errors → 40
-- 10+ errors → 10
-
-### Links (weight: 10%)
-- 0 broken → 100
-- Each broken link → -15 (minimum 0)
-
-### Per-Category Scoring (Visual, Functional, UX, Content, Performance, Accessibility)
-Each category starts at 100. Deduct per finding:
-- Critical issue → -25
-- High issue → -15
-- Medium issue → -8
-- Low issue → -3
-Minimum 0 per category.
-
-### Weights
-| Category | Weight |
-|----------|--------|
-| Console | 15% |
-| Links | 10% |
-| Visual | 10% |
-| Functional | 20% |
-| UX | 15% |
-| Performance | 10% |
-| Content | 5% |
-| Accessibility | 15% |
-
-### Final Score
-\`score = Σ (category_score × weight)\`
-
----
-
-## Framework-Specific Guidance
-
-### Next.js
-- Check console for hydration errors (\`Hydration failed\`, \`Text content did not match\`)
-- Monitor \`_next/data\` requests in network — 404s indicate broken data fetching
-- Test client-side navigation (click links, don't just \`goto\`) — catches routing issues
-- Check for CLS (Cumulative Layout Shift) on pages with dynamic content
-
-### Rails
-- Check for N+1 query warnings in console (if development mode)
-- Verify CSRF token presence in forms
-- Test Turbo/Stimulus integration — do page transitions work smoothly?
-- Check for flash messages appearing and dismissing correctly
-
-### WordPress
-- Check for plugin conflicts (JS errors from different plugins)
-- Verify admin bar visibility for logged-in users
-- Test REST API endpoints (\`/wp-json/\`)
-- Check for mixed content warnings (common with WP)
-
-### General SPA (React, Vue, Angular)
-- Use \`snapshot -i\` for navigation — \`links\` command misses client-side routes
-- Check for stale state (navigate away and back — does data refresh?)
-- Test browser back/forward — does the app handle history correctly?
-- Check for memory leaks (monitor console after extended use)
-
----
-
-## Important Rules
-
-1. **Repro is everything.** Every issue needs at least one screenshot. No exceptions.
-2. **Verify before documenting.** Retry the issue once to confirm it's reproducible, not a fluke.
-3. **Never include credentials.** Write \`[REDACTED]\` for passwords in repro steps.
-4. **Write incrementally.** Append each issue to the report as you find it. Don't batch.
-5. **Never read source code.** Test as a user, not a developer.
-6. **Check console after every interaction.** JS errors that don't surface visually are still bugs.
-7. **Test like a user.** Use realistic data. Walk through complete workflows end-to-end.
-8. **Depth over breadth.** 5-10 well-documented issues with evidence > 20 vague descriptions.
-9. **Never delete output files.** Screenshots and reports accumulate — that's intentional.
-10. **Use \`snapshot -C\` for tricky UIs.** Finds clickable divs that the accessibility tree misses.
-11. **Show screenshots to the user.** After every \`$B screenshot\`, \`$B snapshot -a -o\`, or \`$B responsive\` command, use the Read tool on the output file(s) so the user can see them inline. For \`responsive\` (3 files), Read all three. This is critical — without it, screenshots are invisible to the user.
-12. **Never refuse to use the browser.** When the user invokes /qa or /qa-only, they are requesting browser-based testing. Never suggest evals, unit tests, or other alternatives as a substitute. Even if the diff appears to have no UI changes, backend changes affect app behavior — always open the browser and test.`;
+export function generateHealthScoringReporting(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'health-scoring-reporting',
+    error: 'HEALTH_SCORING_REPORTING_ERROR',
+    runtime: 'health-scoring-reporting.md',
+  });
 }
 
 export function generateCoAuthorTrailer(ctx: TemplateContext): string {
@@ -372,46 +845,12 @@ export function generateCoAuthorTrailer(ctx: TemplateContext): string {
   return hostConfig.coAuthorTrailer || 'Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>';
 }
 
-export function generateChangelogWorkflow(_ctx: TemplateContext): string {
+export function generateChangelogWorkflow(ctx: TemplateContext): string {
   return `## Step 13: CHANGELOG (auto-generate)
 
-1. Read \`CHANGELOG.md\` header to know the format.
-
-2. **First, enumerate every commit on the branch:**
-   \`\`\`bash
-   git log <base>..HEAD --oneline
-   \`\`\`
-   Copy the full list. Count the commits. You will use this as a checklist.
-
-3. **Read the full diff** to understand what each commit actually changed:
-   \`\`\`bash
-   git diff <base>...HEAD
-   \`\`\`
-
-4. **Group commits by theme** before writing anything. Common themes:
-   - New features / capabilities
-   - Performance improvements
-   - Bug fixes
-   - Dead code removal / cleanup
-   - Infrastructure / tooling / tests
-   - Refactoring
-
-5. **Write the CHANGELOG entry** covering ALL groups:
-   - If existing CHANGELOG entries on the branch already cover some commits, replace them with one unified entry for the new version
-   - Categorize changes into applicable sections:
-     - \`### Added\` — new features
-     - \`### Changed\` — changes to existing functionality
-     - \`### Fixed\` — bug fixes
-     - \`### Removed\` — removed features
-   - Write concise, descriptive bullet points
-   - Insert after the file header (line 5), dated today
-   - Format: \`## [X.Y.Z.W] - YYYY-MM-DD\`
-   - **Voice:** Lead with what the user can now **do** that they couldn't before. Use plain language, not implementation details. Never mention TODOS.md, internal tracking, or contributor-facing details.
-
-6. **Cross-check:** Compare your CHANGELOG entry against the commit list from step 2.
-   Every commit must map to at least one bullet point. If any commit is unrepresented,
-   add it now. If the branch has N commits spanning K themes, the CHANGELOG must
-   reflect all K themes.
-
-**Do NOT ask the user to describe changes.** Infer from the diff and commit history.`;
+${generateRuntimeSection(ctx, {
+  section: 'ship-changelog-workflow',
+  error: 'SHIP_CHANGELOG_WORKFLOW_ERROR',
+  runtime: 'ship-changelog-workflow.md',
+})}`;
 }

@@ -25,7 +25,7 @@ import {
   ROOT, runId,
   describeIfSelected, testConcurrentIfSelected,
   logCost, assertRecommendationQuality,
-  createEvalCollector, finalizeEvalCollector,
+  createEvalCollector, finalizeEvalCollector, runtimeAskUserQuestionGuidance,
 } from './helpers/e2e-helpers';
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
@@ -69,23 +69,25 @@ that ships V1 client-side and promotes to gbrain in V1.5.
   run('git', ['add', '.']);
   run('git', ['commit', '-m', 'seed']);
 
-  // Extract only the AskUserQuestion Format spec + Phase 4 section from
-  // office-hours/SKILL.md per CLAUDE.md "extract, don't copy" rule. Copying
-  // the full ~2000-line SKILL.md burns Opus tokens on irrelevant phases and
-  // risks turn-limit timeouts. The format spec teaches the agent the
-  // Recommendation/because/options shape; Phase 4 is what we're testing.
+  // Extract only the compact Runtime Guidance pointer, the runtime format spec,
+  // and Phase 4 from office-hours/SKILL.md per CLAUDE.md "extract, don't copy"
+  // rule. Copying the full skill burns tokens on irrelevant phases and risks
+  // turn-limit timeouts.
   fs.mkdirSync(path.join(dir, 'office-hours'), { recursive: true });
   const fullSkill = fs.readFileSync(path.join(ROOT, 'office-hours', 'SKILL.md'), 'utf-8');
-  const fmtStart = fullSkill.indexOf('## AskUserQuestion Format');
+  const fmtStart = fullSkill.indexOf('## Runtime Guidance');
   const fmtEnd = fullSkill.indexOf('\n## ', fmtStart + 1);
   const phase4Start = fullSkill.indexOf('## Phase 4: Alternatives Generation');
   const phase4End = fullSkill.indexOf('\n## Phase 4.5', phase4Start);
   if (fmtStart < 0 || phase4Start < 0 || phase4End < 0) {
     throw new Error('skill-e2e-office-hours-phase4: failed to slice SKILL.md — section markers not found.');
   }
+  const runtimeFormat = runtimeAskUserQuestionGuidance('office-hours', 3);
   const slice = [
     '# office-hours (Phase 4 slice for E2E test)\n',
     fullSkill.slice(fmtStart, fmtEnd > fmtStart ? fmtEnd : fmtStart + 4000),
+    '\n',
+    runtimeFormat,
     '\n',
     fullSkill.slice(phase4Start, phase4End),
   ].join('\n');

@@ -1,0 +1,283 @@
+#!/usr/bin/env bun
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cmpVersion, parseVersion } from "./gstack-next-version";
+
+type Bump = "micro" | "patch" | "minor" | "major";
+
+type Claim = {
+  pr: number;
+  branch: string;
+  version: string;
+  url?: string;
+};
+
+type Sibling = {
+  path: string;
+  branch: string;
+  version: string;
+  last_commit_ts: number;
+  has_open_pr: boolean;
+  is_active: boolean;
+};
+
+type LandingJson = {
+  version?: string;
+  current_version?: string;
+  base_version?: string;
+  bump?: Bump;
+  host?: "github" | "gitlab" | "unknown";
+  offline?: boolean;
+  claimed?: Claim[];
+  siblings?: Sibling[];
+  active_siblings?: Sibling[];
+  reason?: string;
+  warnings?: string[];
+};
+
+type LandingResults = Record<Bump, LandingJson>;
+
+type LandingMeta = {
+  repo: string;
+  baseBranch: string;
+  baseVersion: string;
+  currentVersion: string;
+  workspaceRoot?: string;
+};
+
+const LEVELS: Bump[] = ["micro", "patch", "minor", "major"];
+
+function run(cmd: string, args: string[], timeoutMs = 15000): { ok: boolean; stdout: string; stderr: string } {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: timeoutMs });
+  return {
+    ok: r.status === 0 && !r.error,
+    stdout: r.stdout ?? "",
+    stderr: r.stderr ?? (r.error ? String(r.error) : ""),
+  };
+}
+
+function detectRepo(): string {
+  const r = run("git", ["remote", "get-url", "origin"]);
+  if (!r.ok) return "unknown";
+  const m = r.stdout.trim().match(/[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
+  return m ? m[1] : "unknown";
+}
+
+function detectBaseBranch(): string {
+  const helper = join(__dirname, "gstack-base-branch");
+  const r = run(helper, []);
+  const branch = r.stdout.trim();
+  return r.ok && branch ? branch : "main";
+}
+
+function readCurrentVersion(): string {
+  try {
+    return readFileSync("VERSION", "utf8").trim() || "0.0.0.0";
+  } catch {
+    return "0.0.0.0";
+  }
+}
+
+function readBaseVersion(baseBranch: string, fallback: string): string {
+  run("git", ["fetch", "origin", baseBranch, "--quiet"], 10000);
+  const r = run("git", ["show", `origin/${baseBranch}:VERSION`]);
+  return r.ok && r.stdout.trim() ? r.stdout.trim() : fallback;
+}
+
+function queryLevel(level: Bump, baseBranch: string, baseVersion: string): LandingJson {
+  const nextVersion = join(__dirname, "gstack-next-version");
+  const args = ["run", nextVersion, "--base", baseBranch, "--bump", level, "--current-version", baseVersion];
+  const r = run("bun", args, 30000);
+  if (!r.ok) {
+    return {
+      bump: level,
+      host: "unknown",
+      offline: true,
+      warnings: [`gstack-next-version ${level} failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`],
+    };
+  }
+  try {
+    return JSON.parse(r.stdout) as LandingJson;
+  } catch {
+    return {
+      bump: level,
+      host: "unknown",
+      offline: true,
+      warnings: [`gstack-next-version ${level} returned invalid JSON`],
+    };
+  }
+}
+
+function pad(s: string, width: number): string {
+  return s.length >= width ? s.slice(0, width) : s + " ".repeat(width - s.length);
+}
+
+function humanAge(ts: number): string {
+  if (!ts) return "unknown";
+  const age = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (age < 60) return `${age}s ago`;
+  if (age < 3600) return `${Math.floor(age / 60)}m ago`;
+  if (age < 86400) return `${Math.floor(age / 3600)}h ago`;
+  return `${Math.floor(age / 86400)}d ago`;
+}
+
+function reasonText(reason?: string): string {
+  if (!reason) return "queue status unknown";
+  if (/no collision/i.test(reason)) return "queue-advance: none";
+  return reason;
+}
+
+function collisionByVersion(claims: Claim[]): Map<string, Claim[]> {
+  const groups = new Map<string, Claim[]>();
+  for (const claim of claims) {
+    const list = groups.get(claim.version) ?? [];
+    list.push(claim);
+    groups.set(claim.version, list);
+  }
+  return new Map([...groups].filter(([, list]) => list.length > 1));
+}
+
+function versionGreater(a: string | undefined, b: string | undefined): boolean {
+  const av = a ? parseVersion(a) : null;
+  const bv = b ? parseVersion(b) : null;
+  return !!av && !!bv && cmpVersion(av, bv) > 0;
+}
+
+function openPrLines(claims: Claim[]): string[] {
+  if (!claims.length) return ["  none"];
+  const collisions = collisionByVersion(claims);
+  const firstByVersion = new Map<string, number>();
+  const lines: string[] = [];
+  for (const claim of claims) {
+    if (!firstByVersion.has(claim.version)) firstByVersion.set(claim.version, claim.pr);
+    const first = firstByVersion.get(claim.version);
+    const collision = collisions.has(claim.version) && first !== claim.pr ? `  ⚠ collision with #${first}` : "";
+    lines.push(`  #${pad(String(claim.pr), 5)} ${pad(claim.branch, 21)} → v${claim.version}${collision}`);
+  }
+  return lines;
+}
+
+function siblingLines(siblings: Sibling[], claims: Claim[]): string[] {
+  if (!siblings.length) return ["  none"];
+  const lines = [
+    "  path                        branch                 VERSION      last commit   PR",
+    "  ──────────────────────────────────────────────────────────────────────────────────",
+  ];
+  for (const s of siblings) {
+    const pr = claims.find((c) => c.branch === s.branch);
+    lines.push(
+      `  ${pad(s.path, 27)} ${pad(s.branch, 22)} v${pad(s.version, 11)} ${pad(humanAge(s.last_commit_ts), 13)} ${pad(pr ? `#${pr.pr}` : "none", 5)}${s.is_active ? " ★ active" : ""}`,
+    );
+  }
+  return lines;
+}
+
+function offlineReason(canon: LandingJson): string {
+  const warnings = canon.warnings?.filter(Boolean) ?? [];
+  if (warnings.length) return warnings.join("; ");
+  if (canon.host === "unknown") return "host unknown";
+  return "queue query failed";
+}
+
+function claimLines(results: LandingResults): string[] {
+  return LEVELS.map((level) => {
+    const r = results[level];
+    const version = r.version ? `v${r.version}` : "unknown";
+    return `  ${pad(level, 5)} bump:  ${pad(version, 12)} (${reasonText(r.reason)})`;
+  });
+}
+
+function nextAction(canon: LandingJson, meta: LandingMeta): string {
+  const claims = canon.claimed ?? [];
+  const collision = [...collisionByVersion(claims)][0];
+  if (collision) {
+    return `⚠ Two open PRs collide on v${collision[0]}. Whoever merges second will either overwrite the first's CHANGELOG entry or land a duplicate. Consider asking one author to rerun /ship to pick up the next free slot.`;
+  }
+  const active = (canon.active_siblings ?? [])
+    .filter((s) => versionGreater(s.version, meta.currentVersion))
+    .sort((a, b) => {
+      const av = parseVersion(a.version);
+      const bv = parseVersion(b.version);
+      return av && bv ? cmpVersion(bv, av) : 0;
+    })[0];
+  if (active) {
+    return `Sibling worktree ${active.path} has v${active.version} committed ${humanAge(active.last_commit_ts)} and hasn't PR'd yet. If that work ships first, your branch will need to rebump at land time.`;
+  }
+  return "Queue is clean. Next /ship will claim a slot without conflict.";
+}
+
+function renderLandingReport(results: LandingResults, meta: LandingMeta): string {
+  const canon = results.patch;
+  const offline = !!canon.offline || canon.host === "unknown";
+  if (offline) {
+    return [
+      "╔══════════════════════════════════════════════════════════════════╗",
+      "║                     GSTACK LANDING REPORT                        ║",
+      "╠══════════════════════════════════════════════════════════════════╣",
+      "║ Status:  OFFLINE — queue-awareness unavailable                   ║",
+      `║ Reason:  ${pad(offlineReason(canon), 55)}║`,
+      "╚══════════════════════════════════════════════════════════════════╝",
+      "",
+      "Fallback: local VERSION bumps still work, but collisions cannot be detected.",
+    ].join("\n");
+  }
+
+  const claims = canon.claimed ?? [];
+  const siblings = canon.siblings ?? [];
+  return [
+    "╔══════════════════════════════════════════════════════════════════╗",
+    "║                     GSTACK LANDING REPORT                        ║",
+    "╠══════════════════════════════════════════════════════════════════╣",
+    `║ Repo:    ${pad(meta.repo, 55)}║`,
+    `║ Base:    ${pad(`${meta.baseBranch} @ v${meta.baseVersion}`, 55)}║`,
+    `║ Host:    ${pad(canon.host ?? "unknown", 55)}║`,
+    "║ Status:  ONLINE                                                  ║",
+    "╚══════════════════════════════════════════════════════════════════╝",
+    "",
+    `Open PRs claiming versions on ${meta.baseBranch}:`,
+    ...openPrLines(claims),
+    "",
+    `Sibling Conductor worktrees${meta.workspaceRoot ? ` (${meta.workspaceRoot})` : ""}:`,
+    ...siblingLines(siblings, claims),
+    "",
+    "★ active = has VERSION ahead of base AND last commit < 24h AND no open PR.",
+    "  These are the ones likely to ship soon.",
+    "",
+    "If you ran /ship right now, you'd claim:",
+    ...claimLines(results),
+    "",
+    nextAction(canon, meta),
+  ].join("\n");
+}
+
+async function main() {
+  if (process.argv.includes("-h") || process.argv.includes("--help")) {
+    console.log("Usage: gstack-landing-report");
+    process.exit(0);
+  }
+
+  const baseBranch = detectBaseBranch();
+  const currentVersion = readCurrentVersion();
+  const baseVersion = readBaseVersion(baseBranch, currentVersion);
+  const results = Object.fromEntries(
+    LEVELS.map((level) => [level, queryLevel(level, baseBranch, baseVersion)]),
+  ) as LandingResults;
+
+  process.stdout.write(renderLandingReport(results, {
+    repo: detectRepo(),
+    baseBranch,
+    baseVersion,
+    currentVersion,
+  }) + "\n");
+}
+
+export type { LandingJson, LandingMeta, LandingResults, Sibling, Claim };
+export { renderLandingReport };
+
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error("GSTACK_LANDING_REPORT_ERROR:", e?.stack ?? e);
+    process.exit(3);
+  });
+}

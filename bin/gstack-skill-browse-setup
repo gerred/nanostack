@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+set -u
+
+LOCAL_SKILL_ROOT=".claude/skills/gstack"
+SKILL_ROOT="$HOME/.claude/skills/gstack"
+BROWSE_DIR="${GSTACK_BROWSE:-$HOME/.claude/skills/gstack/browse/dist}"
+MODE="status"
+SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]:-$0}")"
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+
+if [ "${GSTACK_BROWSE_SETUP_DELEGATED:-false}" != "true" ] && [ -n "$ROOT" ] && [ -x "$ROOT/bin/gstack-skill-browse-setup" ]; then
+  LOCAL_HELPER="$ROOT/bin/gstack-skill-browse-setup"
+  if [ "$LOCAL_HELPER" != "$SCRIPT_PATH" ]; then
+    GSTACK_BROWSE_SETUP_DELEGATED=true exec "$LOCAL_HELPER" "$@"
+  fi
+fi
+
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  gstack-skill-browse-setup [--skill-root PATH] [--local-skill-root PATH] [--browse-dir PATH]
+  gstack-skill-browse-setup --shell [--skill-root PATH] [--local-skill-root PATH] [--browse-dir PATH]
+  gstack-skill-browse-setup --guidance
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -r|--skill-root)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      SKILL_ROOT="$2"
+      shift 2
+      ;;
+    -l|--local-skill-root)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      LOCAL_SKILL_ROOT="$2"
+      shift 2
+      ;;
+    -d|--browse-dir)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      BROWSE_DIR="$2"
+      shift 2
+      ;;
+    -g|--guidance)
+      MODE="guidance"
+      shift
+      ;;
+    -s|--shell)
+      MODE="shell"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+expand_path() {
+  case "$1" in
+    "") printf '\n' ;;
+    "~") printf '%s\n' "$HOME" ;;
+    "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+emit_shell() {
+  printf '_GSTACK_SKILL_DIR=%q\n' "$SKILL_DIR"
+  printf '_GSTACK_BROWSE_STATUS=%q\n' "$STATUS"
+  printf 'printf "%%s\\n" "$_GSTACK_BROWSE_STATUS"\n'
+  if [ -n "$B" ]; then
+    printf 'B=%q\n' "$B"
+    printf 'export B\n'
+  else
+    printf 'unset B\n'
+  fi
+  printf 'export _GSTACK_SKILL_DIR _GSTACK_BROWSE_STATUS\n'
+}
+
+if [ "$MODE" = "guidance" ]; then
+  cat <<'EOF'
+gstack browse needs a one-time build (~10 seconds).
+
+The status probe prints exactly one of:
+- READY: <absolute path to browse> — assign that path to B and use `$B <command>`.
+- NEEDS_SETUP — the browse binary is missing or not executable; build it first.
+
+`<SKILL_DIR>` means the gstack install root containing `setup` and `browse/`.
+Use the project-local `.claude/skills/gstack` when it exists; otherwise use
+`~/.claude/skills/gstack`.
+
+If NEEDS_SETUP:
+1. Tell the user: "gstack browse needs a one-time build (~10 seconds). OK to proceed?" Then STOP and wait.
+2. Run: `cd <SKILL_DIR> && ./setup`
+3. If setup fails because `bun` is not installed, use this checksum-verified install:
+
+```bash
+if ! command -v bun >/dev/null 2>&1; then
+  BUN_VERSION="1.3.10"
+  BUN_INSTALL_SHA="bab8acfb046aac8c72407bdcce903957665d655d7acaa3e11c7c4616beae68dd"
+  tmpfile=$(mktemp)
+  curl -fsSL "https://bun.sh/install" -o "$tmpfile"
+  actual_sha=$(shasum -a 256 "$tmpfile" | awk '{print $1}')
+  if [ "$actual_sha" != "$BUN_INSTALL_SHA" ]; then
+    echo "ERROR: bun install script checksum mismatch" >&2
+    echo "  expected: $BUN_INSTALL_SHA" >&2
+    echo "  got:      $actual_sha" >&2
+    rm "$tmpfile"; exit 1
+  fi
+  BUN_VERSION="$BUN_VERSION" bash "$tmpfile"
+  rm "$tmpfile"
+fi
+```
+EOF
+  exit 0
+fi
+
+B=""
+SKILL_DIR="$(expand_path "$SKILL_ROOT")"
+
+if [ -n "$ROOT" ] && [ -d "$ROOT/$LOCAL_SKILL_ROOT" ]; then
+  SKILL_DIR="$ROOT/$LOCAL_SKILL_ROOT"
+fi
+
+if [ -n "$ROOT" ] && [ -x "$ROOT/$LOCAL_SKILL_ROOT/browse/dist/browse" ]; then
+  B="$ROOT/$LOCAL_SKILL_ROOT/browse/dist/browse"
+fi
+
+if [ -z "$B" ]; then
+  RESOLVED_BROWSE_DIR="$(expand_path "$BROWSE_DIR")"
+  [ -x "$RESOLVED_BROWSE_DIR/browse" ] && B="$RESOLVED_BROWSE_DIR/browse"
+fi
+
+if [ -x "$B" ]; then
+  STATUS="READY: $B"
+else
+  STATUS="NEEDS_SETUP"
+fi
+
+if [ "$MODE" = "shell" ]; then
+  emit_shell
+else
+  echo "$STATUS"
+fi

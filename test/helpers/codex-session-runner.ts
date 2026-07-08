@@ -190,6 +190,9 @@ export async function runCodexSkill(opts: {
       const entries = fs.readdirSync(realCodexConfig);
       for (const entry of entries) {
         if (entry === 'skills') continue; // don't clobber our test skills
+        if (entry === 'log' || entry === 'sessions' || entry === 'shell_snapshots') continue;
+        if (/^logs_.*\.sqlite(-shm|-wal)?$/.test(entry)) continue;
+        if (/^state_.*\.sqlite(-shm|-wal)?$/.test(entry)) continue;
         const src = path.join(realCodexConfig, entry);
         const dst = path.join(tempCodexDir, entry);
         if (!fs.existsSync(dst)) {

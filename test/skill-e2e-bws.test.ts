@@ -4,7 +4,7 @@ import {
   ROOT, browseBin, runId, evalsEnabled,
   describeIfSelected, testConcurrentIfSelected,
   copyDirSync, setupBrowseShims, logCost, recordE2E,
-  createEvalCollector, finalizeEvalCollector,
+  createEvalCollector, finalizeEvalCollector, runtimeAskUserQuestionGuidance,
 } from './helpers/e2e-helpers';
 import { startTestServer } from '../browse/test/test-server';
 import { spawnSync } from 'child_process';
@@ -16,6 +16,21 @@ const evalCollector = createEvalCollector('e2e-browse');
 
 let testServer: ReturnType<typeof startTestServer>;
 let tmpDir: string;
+
+function installRuntimeGuidance(workDir: string, runtimeFiles: string[]) {
+  const binDir = path.join(workDir, 'bin');
+  const runtimeDir = path.join(workDir, 'runtime');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(runtimeDir, { recursive: true });
+
+  const guidance = path.join(binDir, 'gstack-skill-guidance');
+  fs.copyFileSync(path.join(ROOT, 'bin', 'gstack-skill-guidance'), guidance);
+  fs.chmodSync(guidance, 0o755);
+
+  for (const file of runtimeFiles) {
+    fs.copyFileSync(path.join(ROOT, 'runtime', file), path.join(runtimeDir, file));
+  }
+}
 
 describeIfSelected('Skill E2E tests', [
   'browse-basic', 'browse-snapshot', 'skillmd-setup-discovery',
@@ -90,7 +105,11 @@ Report what each command returned.`,
     const setupBlock = skillMd.slice(setupStart, setupEnd);
 
     // Guard: verify we extracted a valid setup block
-    expect(setupBlock).toContain('browse/dist/browse');
+    expect(setupBlock).toContain('gstack-skill-browse-setup');
+    expect(setupBlock).toContain('-s');
+    expect(setupBlock).toContain('READY');
+    expect(setupBlock).toContain('NEEDS_SETUP');
+    expect(setupBlock).toContain('sets `B`');
 
     const result = await runSkillTest({
       prompt: `Follow these instructions to find the browse binary and run a basic command.
@@ -286,19 +305,17 @@ Log the operational learning now. Then say what you logged.`,
     // Add a remote so the agent can derive a project name
     run('git', ['remote', 'add', 'origin', 'https://github.com/acme/billing-app.git']);
 
-    // Extract AskUserQuestion format instructions from a generated SKILL.md.
+    // Extract AskUserQuestion fallback instructions from a generated SKILL.md.
     // ROOT/SKILL.md is the browse skill (Tier 1) and does NOT contain the
-    // "## AskUserQuestion Format" section — that block is only emitted for
-    // Tier 2+ skills by scripts/resolvers/preamble.ts. Use office-hours/SKILL.md
-    // (Tier 3) which always has the format guidance baked in. Falls back to
-    // the first SKILL.md that contains the header so a future template move
-    // doesn't break this test again.
+    // tier 2+ Runtime Guidance ask fallback. Use office-hours/SKILL.md (Tier 3)
+    // which always has the compact fallback baked in. Falls back to the first
+    // SKILL.md with that marker so a future template move doesn't break this.
     let skillMdPath = path.join(ROOT, 'office-hours', 'SKILL.md');
     let skillMd = '';
     if (fs.existsSync(skillMdPath)) {
       skillMd = fs.readFileSync(skillMdPath, 'utf-8');
     }
-    if (!skillMd.includes('## AskUserQuestion Format')) {
+    if (!skillMd.includes('Ask fallback before any prompt')) {
       // Fallback: scan top-level skill dirs for the first match.
       const skillDirs = fs.readdirSync(ROOT, { withFileTypes: true })
         .filter(d => d.isDirectory())
@@ -306,18 +323,20 @@ Log the operational learning now. Then say what you logged.`,
       for (const candidate of skillDirs) {
         if (!fs.existsSync(candidate)) continue;
         const content = fs.readFileSync(candidate, 'utf-8');
-        if (content.includes('## AskUserQuestion Format')) {
+        if (content.includes('Ask fallback before any prompt')) {
           skillMd = content;
           skillMdPath = candidate;
           break;
         }
       }
     }
-    const aqStart = skillMd.indexOf('## AskUserQuestion Format');
+    const aqStart = skillMd.indexOf('## Runtime Guidance');
     const aqEnd = skillMd.indexOf('\n## ', aqStart + 1);
-    const aqBlock = aqStart >= 0
+    const aqStaticBlock = aqStart >= 0
       ? skillMd.slice(aqStart, aqEnd > 0 ? aqEnd : undefined)
       : '';
+    const aqRuntimeBlock = runtimeAskUserQuestionGuidance('office-hours', 3);
+    const aqBlock = [aqStaticBlock, aqRuntimeBlock].filter(Boolean).join('\n\n');
 
     const outputPath = path.join(sessionDir, 'question-output.md');
 
@@ -377,6 +396,158 @@ Remember: _SESSIONS=4, so ELI16 mode is active. The user is juggling multiple wi
     // Clean up
     try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch {}
   }, 90_000);
+});
+
+describeIfSelected('Browse runtime guidance E2E tests', [
+  'browse-command-reference-runtime',
+  'browse-headed-proxy-runtime',
+], () => {
+  testConcurrentIfSelected('browse-command-reference-runtime', async () => {
+    const refDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-browse-ref-'));
+    try {
+      fs.mkdirSync(path.join(refDir, 'browse'), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'browse', 'SKILL.md'), path.join(refDir, 'browse', 'SKILL.md'));
+      installRuntimeGuidance(refDir, ['browse-command-reference.md']);
+
+      const outFile = path.join(refDir, 'browse-command-reference-summary.md');
+      const result = await runSkillTest({
+        prompt: `Read browse/SKILL.md.
+Find the command-reference loader. Then run exactly:
+
+./bin/gstack-skill-guidance --section browse-command-reference
+
+Write ${outFile} with:
+- the prompt-injection warning from the command reference
+- the command categories
+- exact usage summaries for download, pdf, domain-skill, skill, cdp, tab-each, cleanup, prettyscreenshot
+
+Do not run any browser commands. This is runtime-loading verification only.`,
+        workingDirectory: refDir,
+        allowedTools: ['Bash', 'Read', 'Write', 'Grep', 'Glob'],
+        maxTurns: 8,
+        timeout: 180_000,
+        testName: 'browse-command-reference-runtime',
+        runId,
+        model: 'claude-sonnet-4-6',
+      });
+
+      const usedLoader = result.toolCalls.some(call =>
+        call.tool === 'Bash' &&
+        JSON.stringify(call.input).includes('browse-command-reference')
+      );
+      const summary = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf-8') : '';
+      const requiredTerms = [
+        'Untrusted content',
+        'Navigation',
+        'Reading',
+        'Extraction',
+        'Interaction',
+        'Inspection',
+        'Visual',
+        'Snapshot',
+        'Meta',
+        'Tabs',
+        'Server',
+        'download <url|@ref>',
+        'pdf [path]',
+        'domain-skill',
+        'skill list|show|run|test|rm',
+        'cdp <Domain.method>',
+        'tab-each',
+        'cleanup',
+        'prettyscreenshot',
+      ];
+      const hasExpectedSummary = requiredTerms.every(term => summary.includes(term));
+
+      logCost('browse command reference runtime', result);
+      recordE2E(evalCollector, 'browse command reference runtime', 'Browse runtime guidance E2E tests', result, {
+        passed: result.exitReason === 'success' && usedLoader && hasExpectedSummary,
+      });
+
+      expect(result.exitReason).toBe('success');
+      expect(usedLoader).toBe(true);
+      expect(summary).not.toBe('');
+      for (const term of requiredTerms) {
+        expect(summary).toContain(term);
+      }
+    } finally {
+      try { fs.rmSync(refDir, { recursive: true, force: true }); } catch {}
+    }
+  }, 210_000);
+
+  testConcurrentIfSelected('browse-headed-proxy-runtime', async () => {
+    const refDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-browse-headed-'));
+    try {
+      fs.mkdirSync(path.join(refDir, 'browse'), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'browse', 'SKILL.md'), path.join(refDir, 'browse', 'SKILL.md'));
+      installRuntimeGuidance(refDir, ['browse-headed-proxy.md']);
+
+      const outFile = path.join(refDir, 'browse-headed-proxy-summary.md');
+      const result = await runSkillTest({
+        prompt: `Read browse/SKILL.md.
+Find the Headed Mode + Proxy + Anti-Bot Sites loader. Then run exactly:
+
+./bin/gstack-skill-guidance --section browse-headed-proxy
+
+Write ${outFile} with:
+- headed mode command
+- SOCKS5 proxy with auth command
+- HTTP proxy command
+- native download with --navigate command
+- combined headed + proxy + download command
+- credential policy
+- daemon discipline
+- stealth behavior and limits
+- Xvfb/container behavior
+- failure modes
+
+Do not run any browser commands. This is runtime-loading verification only.`,
+        workingDirectory: refDir,
+        allowedTools: ['Bash', 'Read', 'Write', 'Grep', 'Glob'],
+        maxTurns: 8,
+        timeout: 180_000,
+        testName: 'browse-headed-proxy-runtime',
+        runId,
+        model: 'claude-sonnet-4-6',
+      });
+
+      const usedLoader = result.toolCalls.some(call =>
+        call.tool === 'Bash' &&
+        JSON.stringify(call.input).includes('browse-headed-proxy')
+      );
+      const summary = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf-8') : '';
+      const requiredTerms = [
+        'browse --headed goto https://example.com',
+        'socks5://user:pass@residential.proxy.host:1080',
+        'browse --proxy http://corp-proxy:3128 goto https://example.com',
+        'browse download "https://protected.example.com/file" /tmp/file.bin --navigate',
+        'BROWSE_PROXY_USER',
+        'BROWSE_PROXY_PASS',
+        'browse disconnect',
+        'navigator.webdriver',
+        'navigator.plugins',
+        'navigator.languages',
+        'window.chrome',
+        'Xvfb',
+        'SOCKS5 upstream rejected',
+      ];
+      const hasExpectedSummary = requiredTerms.every(term => summary.includes(term));
+
+      logCost('browse headed/proxy runtime', result);
+      recordE2E(evalCollector, 'browse headed/proxy runtime', 'Browse runtime guidance E2E tests', result, {
+        passed: result.exitReason === 'success' && usedLoader && hasExpectedSummary,
+      });
+
+      expect(result.exitReason).toBe('success');
+      expect(usedLoader).toBe(true);
+      expect(summary).not.toBe('');
+      for (const term of requiredTerms) {
+        expect(summary).toContain(term);
+      }
+    } finally {
+      try { fs.rmSync(refDir, { recursive: true, force: true }); } catch {}
+    }
+  }, 210_000);
 });
 
 // Module-level afterAll — finalize eval collector after all tests complete

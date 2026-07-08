@@ -264,6 +264,14 @@ export const QUESTIONS = {
   // -----------------------------------------------------------------------
   // /plan-ceo-review — scope & strategy
   // -----------------------------------------------------------------------
+  'plan-ceo-review-target': {
+    id: 'plan-ceo-review-target',
+    skill: 'plan-ceo-review',
+    category: 'routing',
+    door_type: 'two-way',
+    options: ['current-diff', 'specific-target'],
+    description: "What should CEO review target when no plan, issue, PR, or branch diff was named?",
+  },
   'plan-ceo-review-mode': {
     id: 'plan-ceo-review-mode',
     skill: 'plan-ceo-review',

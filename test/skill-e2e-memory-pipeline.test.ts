@@ -23,7 +23,7 @@
  * mtime-based incremental fast-path correctness.
  */
 
-import { describe, it, expect } from "bun:test";
+import { afterAll, describe, it, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -33,6 +33,21 @@ const REPO_ROOT = join(import.meta.dir, "..");
 const INGEST = join(REPO_ROOT, "bin", "gstack-memory-ingest.ts");
 const SYNC = join(REPO_ROOT, "bin", "gstack-gbrain-sync.ts");
 const CONTEXT = join(REPO_ROOT, "bin", "gstack-brain-context-load.ts");
+const FAKE_BIN = mkdtempSync(join(tmpdir(), "gstack-memory-pipeline-bin-"));
+
+writeFileSync(
+  join(FAKE_BIN, "gbrain"),
+  "#!/usr/bin/env bash\n" +
+    "case \"$1 $2\" in\n" +
+    "  \"--version \"*) echo 'gbrain 0.25.1'; exit 0 ;;\n" +
+    "  *) exit 0 ;;\n" +
+    "esac\n",
+  { mode: 0o755 },
+);
+
+afterAll(() => {
+  rmSync(FAKE_BIN, { recursive: true, force: true });
+});
 
 function makeFixtureHome(): string {
   return mkdtempSync(join(tmpdir(), "gstack-e2e-pipeline-"));
@@ -90,7 +105,11 @@ function runBun(script: string, args: string[], env: Record<string, string>): { 
   const r = spawnSync("bun", [script, ...args], {
     encoding: "utf-8",
     timeout: 60000,
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      ...env,
+      PATH: `${FAKE_BIN}:${env.PATH ?? process.env.PATH ?? "/usr/bin:/bin"}`,
+    },
   });
   return { stdout: r.stdout || "", stderr: r.stderr || "", exitCode: r.status ?? 1 };
 }

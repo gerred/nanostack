@@ -16,9 +16,13 @@
  * for the weekly periodic eval to notice.
  */
 import { describe, test, expect } from 'bun:test';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { TemplateContext } from '../scripts/resolvers/types';
 import { HOST_PATHS } from '../scripts/resolvers/types';
 import { generateAskUserFormat } from '../scripts/resolvers/preamble/generate-ask-user-format';
+
+const ROOT = path.resolve(import.meta.dir, '..');
 
 function makeCtx(): TemplateContext {
   return {
@@ -31,10 +35,12 @@ function makeCtx(): TemplateContext {
 }
 
 describe('generateAskUserFormat — v1.7.0.0 Pros/Cons format', () => {
-  const out = generateAskUserFormat(makeCtx());
+  const runtimeHelper = fs.readFileSync(path.join(ROOT, 'bin', 'gstack-skill-guidance'), 'utf-8');
+  const runtimeFormat = fs.readFileSync(path.join(ROOT, 'runtime', 'ask-user-question-format.md'), 'utf-8');
+  const out = [generateAskUserFormat(makeCtx()), runtimeHelper, runtimeFormat].join('\n');
 
-  test('includes AskUserQuestion Format header', () => {
-    expect(out).toContain('## AskUserQuestion Format');
+  test('includes generated Ask fallback pointer', () => {
+    expect(out).toContain('Ask fallback before any prompt');
   });
 
   test('documents D-numbered header requirement', () => {
@@ -89,6 +95,12 @@ describe('generateAskUserFormat — v1.7.0.0 Pros/Cons format', () => {
   test('documents Net line for closing synthesis', () => {
     expect(out).toMatch(/^Net:/m);
     expect(out).toMatch(/synthesis|tradeoff/i);
+  });
+
+  test('documents that brief fields do not belong in option labels', () => {
+    expect(out).toContain('Do NOT stuff D<N>, ELI10');
+    expect(out).toContain('Option labels are short choices only');
+    expect(out).toContain('option labels are short and do not contain brief fields');
   });
 
   test('documents Completeness scoring rules (coverage vs kind)', () => {

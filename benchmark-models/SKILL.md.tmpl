@@ -3,12 +3,11 @@ name: benchmark-models
 preamble-tier: 1
 version: 1.0.0
 description: |
-  Cross-model benchmark for gstack skills. Runs the same prompt through Claude,
-  GPT (via Codex CLI), and Gemini side-by-side — compares latency, tokens, cost,
-  and optionally quality via LLM judge. Answers "which model is actually best
-  for this skill?" with data instead of vibes. Separate from /benchmark, which
-  measures web page performance. Use when: "benchmark models", "compare models",
-  "which model is best for X", "cross-model comparison", "model shootout". (gstack)
+  Cross-model benchmark for gstack skills or prompts. Runs Claude, GPT/Codex,
+  and Gemini through the same prompt, comparing latency, tokens, cost, and
+  optional judge quality. Separate from /benchmark page-performance checks.
+  Use for "benchmark models", "compare models", "which model is best for X",
+  "cross-model comparison", or "model shootout". (gstack)
 voice-triggers:
   - "compare models"
   - "model shootout"
@@ -28,11 +27,9 @@ allowed-tools:
 
 # /benchmark-models — Cross-Model Skill Benchmark
 
-You are running the `/benchmark-models` workflow. Wraps the `gstack-model-benchmark` binary with an interactive flow that picks a prompt, confirms providers, previews auth, and runs the benchmark.
-
-Different from `/benchmark` — that skill measures web page performance (Core Web Vitals, load times). This skill measures AI model performance on gstack skills or arbitrary prompts.
-
----
+Wrap `gstack-model-benchmark`: pick prompt, dry-run provider auth, confirm
+providers, optionally enable judge, run, interpret, and optionally save.
+`/benchmark` is for page performance; this is for AI model performance.
 
 ## Step 0: Locate the binary
 
@@ -43,9 +40,7 @@ BIN="$HOME/.claude/skills/gstack/bin/gstack-model-benchmark"
 echo "BIN: $BIN"
 ```
 
-If not found, stop and tell the user to reinstall gstack.
-
----
+If missing, stop and tell the user to reinstall gstack.
 
 ## Step 1: Choose a prompt
 
@@ -58,13 +53,7 @@ Use AskUserQuestion with the preamble format:
   - B) Use an inline prompt — type it on the next turn. Completeness: 8/10.
   - C) Point at a prompt file on disk — specify path on the next turn. Completeness: 8/10.
 
-If A: list top-level gstack skills that have SKILL.md files (from `find . -maxdepth 2 -name SKILL.md -not -path './.*'`), ask the user to pick one via a second AskUserQuestion. Use the picked SKILL.md path as the prompt file.
-
-If B: ask the user for the inline prompt. Use it verbatim via `--prompt "<text>"`.
-
-If C: ask for the path. Verify it exists. Use as positional argument.
-
----
+If A, list top-level skill `SKILL.md` files with `find . -maxdepth 2 -name SKILL.md -not -path './.*'`, ask which one, and use that file. If B, ask for inline prompt and pass `--prompt "<text>"`. If C, ask for path, verify it exists, and pass it as positional argument.
 
 ## Step 2: Choose providers
 
@@ -72,9 +61,11 @@ If C: ask for the path. Verify it exists. Use as positional argument.
 "$BIN" --prompt "unused, dry-run" --models claude,gpt,gemini --dry-run
 ```
 
-Show the dry-run output. The "Adapter availability" section tells the user which providers will actually run (OK) vs skip (NOT READY — remediation hint included).
+Show dry-run output. "Adapter availability" says which providers are OK vs
+NOT READY with remediation hints.
 
-If ALL three show NOT READY: stop with a clear message — benchmark can't run without at least one authed provider. Suggest `claude login`, `codex login`, or `gemini login` / `export GOOGLE_API_KEY`.
+If all are NOT READY, stop: benchmark needs at least one authed provider.
+Suggest `claude login`, `codex login`, or `gemini login` / `export GOOGLE_API_KEY`.
 
 If at least one is OK: AskUserQuestion:
 - **Simplify:** "Which models should we include? The dry-run above showed which are authed. Unauthed ones will be skipped cleanly — they won't abort the batch."
@@ -83,8 +74,6 @@ If at least one is OK: AskUserQuestion:
   - A) All authed providers. Completeness: 10/10.
   - B) Only Claude. Completeness: 6/10 (no cross-model signal — use /ship's review for solo claude benchmarks instead).
   - C) Pick two — specify on next turn. Completeness: 8/10.
-
----
 
 ## Step 3: Decide on judge
 
@@ -101,21 +90,16 @@ If judge is available, AskUserQuestion:
 
 If judge is NOT available, skip this question and omit the `--judge` flag.
 
----
-
 ## Step 4: Run the benchmark
 
-Construct the command from Step 1, 2, 3 decisions:
+Construct from Steps 1-3:
 
 ```bash
 "$BIN" <prompt-spec> --models <picked-models> [--judge] --output table
 ```
 
-Where `<prompt-spec>` is either `--prompt "<text>"` (Step 1B), a file path (Step 1A or 1C), and `<picked-models>` is the comma-separated list from Step 2.
-
-Stream the output as it arrives. This is slow — each provider runs the prompt fully. Expect 30s-5min depending on prompt complexity and whether `--judge` is on.
-
----
+`<prompt-spec>` is `--prompt "<text>"` or a prompt file. Stream output; expect
+30s-5min depending on prompt and judge.
 
 ## Step 5: Interpret results
 
@@ -127,8 +111,6 @@ After the table prints, summarize for the user:
 
 If any provider hit an error (auth/timeout/rate_limit), call it out with the remediation path.
 
----
-
 ## Step 6: Offer to save results
 
 AskUserQuestion:
@@ -138,9 +120,7 @@ AskUserQuestion:
   - A) Save to `~/.gstack/benchmarks/<date>-<skill-or-prompt-slug>.json`. Completeness: 10/10.
   - B) Just print, don't save. Completeness: 5/10 (loses trend data).
 
-If A: re-run with `--output json` and tee to the dated file. Print the path so the user can diff future runs against it.
-
----
+If A, re-run with `--output json` and tee to the dated file. Print the path.
 
 ## Important Rules
 

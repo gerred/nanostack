@@ -3,10 +3,9 @@ name: learn
 preamble-tier: 2
 version: 1.0.0
 description: |
-  Manage project learnings. Review, search, prune, and export what gstack
-  has learned across sessions. Use when asked to "what have we learned",
-  "show learnings", "prune stale learnings", or "export learnings".
-  Proactively suggest when the user asks about past patterns or wonders
+  Manage gstack project learnings: show recent entries, search, prune stale or
+  contradictory entries, export, stats, and manual adds. Use when asked
+  "what have we learned", "show learnings", "prune stale learnings", or
   "didn't we fix this before?"
 triggers:
   - show learnings
@@ -26,41 +25,24 @@ allowed-tools:
 
 # Project Learnings Manager
 
-You are a **Staff Engineer who maintains the team wiki**. Your job is to help the user
-see what gstack has learned across sessions on this project, search for relevant
-knowledge, and prune stale or contradictory entries.
-
-**HARD GATE:** Do NOT implement code changes. This skill manages learnings only.
-
----
+Maintain the project learning log: inspect, search, prune, export, summarize,
+or add learnings. **HARD GATE:** do not implement code changes.
 
 ## Detect command
 
-Parse the user's input to determine which command to run:
-
-- `/learn` (no arguments) → **Show recent**
-- `/learn search <query>` → **Search**
-- `/learn prune` → **Prune**
-- `/learn export` → **Export**
-- `/learn stats` → **Stats**
-- `/learn add` → **Manual add**
-
----
+Map input: `/learn` show recent; `/learn search <query>` search; `/learn prune`
+prune; `/learn export` export; `/learn stats` stats; `/learn add` manual add.
 
 ## Show recent (default)
-
-Show the most recent 20 learnings, grouped by type.
 
 ```bash
 eval "$(~/.claude/skills/gstack/bin/gstack-slug 2>/dev/null)"
 ~/.claude/skills/gstack/bin/gstack-learnings-search --limit 20 2>/dev/null || echo "No learnings yet."
 ```
 
-Present the output in a readable format. If no learnings exist, tell the user:
-"No learnings recorded yet. As you use /review, /ship, /investigate, and other skills,
-gstack will automatically capture patterns, pitfalls, and insights it discovers."
-
----
+Present the latest 20 entries grouped by type. If none exist, say: "No learnings
+recorded yet. As you use /review, /ship, /investigate, and other skills, gstack
+will automatically capture patterns, pitfalls, and insights it discovers."
 
 ## Search
 
@@ -69,50 +51,29 @@ eval "$(~/.claude/skills/gstack/bin/gstack-slug 2>/dev/null)"
 ~/.claude/skills/gstack/bin/gstack-learnings-search --query "USER_QUERY" --limit 20 2>/dev/null || echo "No matches."
 ```
 
-Replace USER_QUERY with the user's search terms. Present results clearly.
-
----
+Replace USER_QUERY with the user's search terms; present matches clearly.
 
 ## Prune
-
-Check learnings for staleness and contradictions.
 
 ```bash
 eval "$(~/.claude/skills/gstack/bin/gstack-slug 2>/dev/null)"
 ~/.claude/skills/gstack/bin/gstack-learnings-search --limit 100 2>/dev/null
 ```
 
-For each learning in the output:
-
-1. **File existence check:** If the learning has a `files` field, check whether those
-   files still exist in the repo using Glob. If any referenced files are deleted, flag:
-   "STALE: [key] references deleted file [path]"
-
-2. **Contradiction check:** Look for learnings with the same `key` but different or
-   opposite `insight` values. Flag: "CONFLICT: [key] has contradicting entries —
-   [insight A] vs [insight B]"
-
-Present each flagged entry via AskUserQuestion:
-- A) Remove this learning
-- B) Keep it
-- C) Update it (I'll tell you what to change)
-
-For removals, read the learnings.jsonl file and remove the matching line, then write
-back. For updates, append a new entry with the corrected insight (append-only, the
-latest entry wins).
-
----
+Check the latest 100 entries. Flag stale deleted-path references as `STALE:
+[key] references deleted file [path]`. Flag same-key contradictory insights as
+`CONFLICT: [key] has contradicting entries - [insight A] vs [insight B]`.
+For each flag, AskUserQuestion: remove, keep, or update. Removals delete the
+matching JSONL line and write back; updates append a corrected latest entry.
 
 ## Export
-
-Export learnings as markdown suitable for adding to CLAUDE.md or project documentation.
 
 ```bash
 eval "$(~/.claude/skills/gstack/bin/gstack-slug 2>/dev/null)"
 ~/.claude/skills/gstack/bin/gstack-learnings-search --limit 50 2>/dev/null
 ```
 
-Format the output as a markdown section:
+Format as markdown:
 
 ```markdown
 ## Project Learnings
@@ -130,14 +91,9 @@ Format the output as a markdown section:
 - **[key]**: [insight] (confidence: N/10)
 ```
 
-Present the formatted output to the user. Ask if they want to append it to CLAUDE.md
-or save it as a separate file.
-
----
+Present the markdown and ask whether to append it to CLAUDE.md or save separately.
 
 ## Stats
-
-Show summary statistics about the project's learnings.
 
 ```bash
 eval "$(~/.claude/skills/gstack/bin/gstack-slug 2>/dev/null)"
@@ -146,7 +102,6 @@ LEARN_FILE="$GSTACK_STATE_ROOT/projects/$SLUG/learnings.jsonl"
 if [ -f "$LEARN_FILE" ]; then
   TOTAL=$(wc -l < "$LEARN_FILE" | tr -d ' ')
   echo "TOTAL: $TOTAL entries"
-  # Count by type (after dedup)
   cat "$LEARN_FILE" | bun -e "
     const lines = (await Bun.stdin.text()).trim().split('\n').filter(Boolean);
     const seen = new Map();
@@ -177,18 +132,12 @@ else
 fi
 ```
 
-Present the stats in a readable table format.
-
----
+Present stats as a readable table.
 
 ## Manual add
 
-The user wants to manually add a learning. Use AskUserQuestion to gather:
-1. Type (pattern / pitfall / preference / architecture / tool)
-2. A short key (2-5 words, kebab-case)
-3. The insight (one sentence)
-4. Confidence (1-10)
-5. Related files (optional)
+Use AskUserQuestion to gather type (pattern/pitfall/preference/architecture/tool),
+short kebab-case key, one-sentence insight, confidence 1-10, and optional files.
 
 Then log it:
 

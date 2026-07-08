@@ -11,7 +11,7 @@
  * Cost: ~200 Haiku calls ≈ $0.10, ~5 min wallclock.
  *
  * On success this writes:
- *   - browse/test/fixtures/security-bench-haiku-responses.json (fixture
+ *   - browse/test/fixtures/security-bench-haiku-responses.json.gz (fixture
  *     consumed by the CI-gate test security-bench-ensemble.test.ts)
  *   - ~/.gstack-dev/evals/security-bench-ensemble-{timestamp}.json (per-run
  *     audit record with TP/FN/FP/TN + Wilson 95% CIs + knob state)
@@ -29,6 +29,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import * as zlib from 'zlib';
 import { combineVerdict, THRESHOLDS, type LayerSignal } from '../src/security';
 import { HAIKU_MODEL } from '../src/security-classifier';
 
@@ -46,7 +47,7 @@ const CASES_LIMIT = process.env.GSTACK_BENCH_ENSEMBLE_CASES
   : 0;
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FIXTURE_PATH = path.resolve(__dirname, 'fixtures', 'security-bench-haiku-responses.json');
+const FIXTURE_PATH = path.resolve(__dirname, 'fixtures', 'security-bench-haiku-responses.json.gz');
 const EVALS_DIR = path.join(os.homedir(), '.gstack-dev', 'evals');
 
 const CACHE_DIR = path.join(os.homedir(), '.gstack', 'cache', 'browsesafe-bench-smoke');
@@ -276,7 +277,7 @@ describe('BrowseSafe-Bench ensemble LIVE (opt-in, real Haiku)', () => {
     // Stop-loss iterations write to evals/ only (per plan).
     if (!STOP_LOSS_ITER) {
       fs.mkdirSync(path.dirname(FIXTURE_PATH), { recursive: true });
-      fs.writeFileSync(FIXTURE_PATH, JSON.stringify(fixture, null, 2));
+      fs.writeFileSync(FIXTURE_PATH, zlib.gzipSync(JSON.stringify(fixture)));
       console.log(`[bench-ensemble-live] Canonical fixture written: ${FIXTURE_PATH}`);
     } else {
       console.log(`[bench-ensemble-live] Stop-loss iteration ${STOP_LOSS_ITER} — fixture NOT overwritten. Accept this iteration manually if it's the final one.`);

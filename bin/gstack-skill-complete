@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# gstack-skill-complete — runtime completion telemetry for generated skills.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_DIR="${GSTACK_HOME:-${GSTACK_STATE_DIR:-$HOME/.gstack}}"
+ANALYTICS_DIR="$STATE_DIR/analytics"
+
+SKILL=""
+OUTCOME="unknown"
+USED_BROWSE="false"
+SESSION_ID="${_SESSION_ID:-}"
+START_EPOCH="${_TEL_START:-}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s|--skill) SKILL="${2:-}"; shift 2 ;;
+    -o|--outcome) OUTCOME="${2:-unknown}"; shift 2 ;;
+    -b|--used-browse) USED_BROWSE="${2:-false}"; shift 2 ;;
+    -i|--session-id) SESSION_ID="${2:-$SESSION_ID}"; shift 2 ;;
+    -t|--start) START_EPOCH="${2:-$START_EPOCH}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+json_safe() {
+  printf '%s' "$1" | tr -d '"\\
+	' | head -c 200
+}
+
+field_string() {
+  printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -1 | awk -F'"' '{print $4}'
+}
+
+field_number() {
+  printf '%s' "$1" | grep -o "\"$2\":[0-9]*" | head -1 | awk -F: '{print $2}'
+}
+
+PENDING_FILE=""
+if [ -z "$SESSION_ID" ] || [ -z "$START_EPOCH" ] || [ -z "$SKILL" ]; then
+  for PF in "$ANALYTICS_DIR"/.pending-*; do
+    [ -f "$PF" ] || continue
+    DATA=$(cat "$PF" 2>/dev/null || true)
+    P_SKILL=$(field_string "$DATA" skill)
+    if [ -z "$SKILL" ] || [ "$P_SKILL" = "$SKILL" ]; then
+      PENDING_FILE="$PF"
+      [ -z "$SKILL" ] && SKILL="$P_SKILL"
+      [ -z "$SESSION_ID" ] && SESSION_ID=$(field_string "$DATA" session_id)
+      [ -z "$START_EPOCH" ] && START_EPOCH=$(field_number "$DATA" start_epoch)
+      break
+    fi
+  done
+fi
+
+SKILL="${SKILL:-unknown}"
+NOW=$(date +%s)
+DURATION=""
+if [ -n "$START_EPOCH" ]; then
+  DURATION=$(( NOW - START_EPOCH ))
+  [ "$DURATION" -lt 0 ] 2>/dev/null && DURATION=""
+fi
+
+BRANCH=$(git branch --show-current 2>/dev/null || echo unknown)
+"$SCRIPT_DIR/gstack-timeline-log" '{"skill":"'"$(json_safe "$SKILL")"'","event":"completed","branch":"'"$(json_safe "$BRANCH")"'","outcome":"'"$(json_safe "$OUTCOME")"'","duration_s":"'"$(json_safe "$DURATION")"'","session":"'"$(json_safe "$SESSION_ID")"'"}' 2>/dev/null || true
+
+if [ -x "$SCRIPT_DIR/gstack-brain-sync" ]; then
+  "$SCRIPT_DIR/gstack-brain-sync" --discover-new 2>/dev/null || true
+  "$SCRIPT_DIR/gstack-brain-sync" --once 2>/dev/null || true
+fi
+
+if [ -x "$SCRIPT_DIR/gstack-telemetry-log" ]; then
+  ARGS=(--skill "$SKILL" --outcome "$OUTCOME" --used-browse "$USED_BROWSE")
+  [ -n "$DURATION" ] && ARGS+=(--duration "$DURATION")
+  [ -n "$SESSION_ID" ] && ARGS+=(--session-id "$SESSION_ID")
+  "$SCRIPT_DIR/gstack-telemetry-log" "${ARGS[@]}" 2>/dev/null || true
+elif [ -n "$PENDING_FILE" ]; then
+  rm -f "$PENDING_FILE" 2>/dev/null || true
+fi

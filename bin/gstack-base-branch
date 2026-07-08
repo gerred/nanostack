@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -u
+
+json_field() {
+  # Extract a simple top-level JSON string field without requiring jq.
+  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | head -1
+}
+
+remote_url="$(git remote get-url origin 2>/dev/null || true)"
+platform="unknown"
+
+case "$remote_url" in
+  *github.com*) platform="github" ;;
+  *gitlab*) platform="gitlab" ;;
+esac
+
+if [ "$platform" = "unknown" ] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  platform="github"
+fi
+
+if [ "$platform" = "unknown" ] && command -v glab >/dev/null 2>&1 && glab auth status >/dev/null 2>&1; then
+  platform="gitlab"
+fi
+
+if [ "$platform" = "github" ] && command -v gh >/dev/null 2>&1; then
+  branch="$(gh pr view --json baseRefName -q .baseRefName 2>/dev/null || true)"
+  [ -n "$branch" ] || branch="$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null || true)"
+  if [ -n "$branch" ]; then
+    printf '%s\n' "$branch"
+    exit 0
+  fi
+fi
+
+if [ "$platform" = "gitlab" ] && command -v glab >/dev/null 2>&1; then
+  branch="$(glab mr view -F json 2>/dev/null | json_field target_branch || true)"
+  [ -n "$branch" ] || branch="$(glab repo view -F json 2>/dev/null | json_field default_branch || true)"
+  if [ -n "$branch" ]; then
+    printf '%s\n' "$branch"
+    exit 0
+  fi
+fi
+
+branch="$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/origin/||' || true)"
+if [ -n "$branch" ]; then
+  printf '%s\n' "$branch"
+  exit 0
+fi
+
+if git rev-parse --verify origin/main >/dev/null 2>&1; then
+  echo "main"
+elif git rev-parse --verify origin/master >/dev/null 2>&1; then
+  echo "master"
+else
+  echo "main"
+fi

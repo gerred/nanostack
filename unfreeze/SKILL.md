@@ -14,9 +14,7 @@ allowed-tools:
   - Bash
   - Read
 ---
-<!-- AUTO-GENERATED from SKILL.md.tmpl — do not edit directly -->
-<!-- Regenerate: bun run gen:skill-docs -->
-
+<!-- GENERATED from SKILL.md.tmpl; edit template; regenerate with bun run gen:skill-docs -->
 # /unfreeze — Clear Freeze Boundary
 
 Remove the edit restriction set by `/freeze`, allowing edits to all directories.

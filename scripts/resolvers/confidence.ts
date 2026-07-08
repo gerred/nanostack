@@ -9,7 +9,17 @@
  */
 import type { TemplateContext } from './types';
 
-export function generateConfidenceCalibration(_ctx: TemplateContext): string {
+export function generateConfidenceCalibration(ctx: TemplateContext): string {
+  if (ctx.skillName === 'review') {
+    return `## Confidence Calibration
+
+Load the detailed confidence calibration rubric before reporting findings:
+
+\`\`\`bash
+${ctx.paths.binDir}/gstack-skill-guidance -x review-confidence-calibration 2>/dev/null || echo "REVIEW_CONFIDENCE_CALIBRATION_ERROR"
+\`\`\``;
+  }
+
   return `## Confidence Calibration
 
 Every finding MUST include a confidence score (1-10):

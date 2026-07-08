@@ -1,8 +1,9 @@
 import type { TemplateContext } from './types';
 import { COMMAND_DESCRIPTIONS } from '../../browse/src/commands';
 import { SNAPSHOT_FLAGS } from '../../browse/src/snapshot';
+import { generateRuntimeSection } from './utility';
 
-export function generateCommandReference(_ctx: TemplateContext): string {
+export function renderCommandReference(): string {
   // Group commands by category
   const groups = new Map<string, Array<{ command: string; description: string; usage?: string }>>();
   for (const [cmd, meta] of Object.entries(COMMAND_DESCRIPTIONS)) {
@@ -51,6 +52,30 @@ export function generateCommandReference(_ctx: TemplateContext): string {
   return sections.join('\n').trimEnd();
 }
 
+export function generateCommandReference(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'browse-command-reference',
+    error: 'BROWSE_COMMAND_REFERENCE_ERROR',
+    runtime: 'browse-command-reference.md',
+  });
+}
+
+export function generateBrowseHeadedProxy(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'browse-headed-proxy',
+    error: 'BROWSE_HEADED_PROXY_ERROR',
+    runtime: 'browse-headed-proxy.md',
+  });
+}
+
+export function generateBrowseWorkflows(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'browse-workflows',
+    error: 'BROWSE_WORKFLOWS_ERROR',
+    runtime: 'browse-workflows.md',
+  });
+}
+
 export function generateSnapshotFlags(_ctx: TemplateContext): string {
   const lines: string[] = [
     'The snapshot is your primary tool for understanding and interacting with pages.',
@@ -68,71 +93,32 @@ export function generateSnapshotFlags(_ctx: TemplateContext): string {
 
   lines.push('```');
   lines.push('');
-  lines.push('All flags can be combined freely. `-o` only applies when `-a` is also used.');
-  lines.push('Example: `$B snapshot -i -a -C -o /tmp/annotated.png`');
-  lines.push('');
-  lines.push('**Flag details:**');
-  lines.push('- `-d <N>`: depth 0 = root element only, 1 = root + direct children, etc. Default: unlimited. Works with all other flags including `-i`.');
-  lines.push('- `-s <sel>`: any valid CSS selector (`#main`, `.content`, `nav > ul`, `[data-testid="hero"]`). Scopes the tree to that subtree.');
-  lines.push('- `-D`: outputs a unified diff (lines prefixed with `+`/`-`/` `) comparing the current snapshot against the previous one. First call stores the baseline and returns the full tree. Baseline persists across navigations until the next `-D` call resets it.');
-  lines.push('- `-a`: saves an annotated screenshot (PNG) with red overlay boxes and @ref labels drawn on each interactive element. The screenshot is a separate output from the text tree — both are produced when `-a` is used.');
-  lines.push('');
-  lines.push('**Ref numbering:** @e refs are assigned sequentially (@e1, @e2, ...) in tree order.');
-  lines.push('@c refs from `-C` are numbered separately (@c1, @c2, ...).');
-  lines.push('');
-  lines.push('After snapshot, use @refs as selectors in any command:');
+  lines.push('All flags can be combined. `-o` only applies with `-a`; `-D` stores/compares a baseline; refs invalidate on navigation.');
+  lines.push('Use @refs as selectors after snapshot:');
   lines.push('```bash');
   lines.push('$B click @e3       $B fill @e4 "value"     $B hover @e1');
   lines.push('$B html @e2        $B css @e5 "color"      $B attrs @e6');
   lines.push('$B click @c1       # cursor-interactive ref (from -C)');
   lines.push('```');
-  lines.push('');
-  lines.push('**Output format:** indented accessibility tree with @ref IDs, one element per line.');
-  lines.push('```');
-  lines.push('  @e1 [heading] "Welcome" [level=1]');
-  lines.push('  @e2 [textbox] "Email"');
-  lines.push('  @e3 [button] "Submit"');
-  lines.push('```');
-  lines.push('');
-  lines.push('Refs are invalidated on navigation — run `snapshot` again after `goto`.');
+  lines.push('Example: `$B snapshot -i -a -C -o /tmp/annotated.png`.');
 
   return lines.join('\n');
 }
 
 export function generateBrowseSetup(ctx: TemplateContext): string {
-  return `## SETUP (run this check BEFORE any browse command)
+  const usesDefaultPaths =
+    ctx.paths.skillRoot === '~/.claude/skills/gstack' &&
+    ctx.paths.localSkillRoot === '.claude/skills/gstack' &&
+    ctx.paths.browseDir === '~/.claude/skills/gstack/browse/dist';
+  const helperArgs = usesDefaultPaths
+    ? '-s'
+    : `-s -r "${ctx.paths.skillRoot}" -l "${ctx.paths.localSkillRoot}" -d "${ctx.paths.browseDir}"`;
 
+  return `## SETUP (run before browse commands)
+\`$B\` will be the browser CLI command. This discovers the compiled browser binary and prints \`READY: <path>\` (exports \`B=<path>\`) or \`NEEDS_SETUP\`; stop on NEEDS_SETUP.
 \`\`\`bash
-_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
-B=""
-[ -n "$_ROOT" ] && [ -x "$_ROOT/${ctx.paths.localSkillRoot}/browse/dist/browse" ] && B="$_ROOT/${ctx.paths.localSkillRoot}/browse/dist/browse"
-[ -z "$B" ] && B="$HOME${ctx.paths.browseDir.replace(/^~/, '')}/browse"
-if [ -x "$B" ]; then
-  echo "READY: $B"
-else
-  echo "NEEDS_SETUP"
-fi
+_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+source <(${ctx.paths.binDir}/gstack-skill-browse-setup ${helperArgs} 2>/dev/null || { [ -n "$_ROOT" ] && [ -x "$_ROOT/bin/gstack-skill-browse-setup" ] && "$_ROOT/bin/gstack-skill-browse-setup" ${helperArgs} 2>/dev/null; } || printf '%s\\n' 'echo NEEDS_SETUP' 'export _GSTACK_BROWSE_STATUS=NEEDS_SETUP' 'unset B')
 \`\`\`
-
-If \`NEEDS_SETUP\`:
-1. Tell the user: "gstack browse needs a one-time build (~10 seconds). OK to proceed?" Then STOP and wait.
-2. Run: \`cd <SKILL_DIR> && ./setup\`
-3. If \`bun\` is not installed:
-   \`\`\`bash
-   if ! command -v bun >/dev/null 2>&1; then
-     BUN_VERSION="1.3.10"
-     BUN_INSTALL_SHA="bab8acfb046aac8c72407bdcce903957665d655d7acaa3e11c7c4616beae68dd"
-     tmpfile=$(mktemp)
-     curl -fsSL "https://bun.sh/install" -o "$tmpfile"
-     actual_sha=$(shasum -a 256 "$tmpfile" | awk '{print $1}')
-     if [ "$actual_sha" != "$BUN_INSTALL_SHA" ]; then
-       echo "ERROR: bun install script checksum mismatch" >&2
-       echo "  expected: $BUN_INSTALL_SHA" >&2
-       echo "  got:      $actual_sha" >&2
-       rm "$tmpfile"; exit 1
-     fi
-     BUN_VERSION="$BUN_VERSION" bash "$tmpfile"
-     rm "$tmpfile"
-   fi
-   \`\`\``;
+If \`NEEDS_SETUP\`: ask "gstack browse needs a one-time build (~10 seconds). OK to proceed?" then STOP. With approval run \`cd "$_GSTACK_SKILL_DIR" && ./setup\`; if setup lacks \`bun\`, run \`${ctx.paths.binDir}/gstack-skill-browse-setup -g\`, follow output, rerun.`;
 }

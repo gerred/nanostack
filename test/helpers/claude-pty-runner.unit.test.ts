@@ -25,6 +25,7 @@
 import { describe, test, expect } from 'bun:test';
 import {
   isPermissionDialogVisible,
+  isCustomApiKeyPromptVisible,
   isNumberedOptionListVisible,
   isProseAUQVisible,
   isPlanReadyVisible,
@@ -43,6 +44,37 @@ import {
   type ClaudePtyOptions,
   type AskUserQuestionFingerprint,
 } from './claude-pty-runner';
+
+describe('isCustomApiKeyPromptVisible', () => {
+  test('matches spaced Claude Code API key startup prompt', () => {
+    const sample = `
+      Detected a custom API key in your environment
+
+      ANTHROPIC_API_KEY: sk-ant-...redacted
+
+      Do you want to use this API key?
+
+      1. Yes
+      ❯ 2. No (recommended)
+    `;
+    expect(isCustomApiKeyPromptVisible(sample)).toBe(true);
+  });
+
+  test('matches whitespace-collapsed API key startup prompt', () => {
+    const sample = 'DetectedacustomAPIkeyinyourenvironment ANTHROPIC_API_KEY:sk-ant-... DoyouwanttousethisAPIkey? 1.Yes ❯2.No(recommended)';
+    expect(isCustomApiKeyPromptVisible(sample)).toBe(true);
+  });
+
+  test('does not match normal skill AskUserQuestion text', () => {
+    const sample = `
+      D1 — Which plan mode?
+      Recommendation: A because it is safest.
+      ❯ 1. A (recommended)
+        2. B
+    `;
+    expect(isCustomApiKeyPromptVisible(sample)).toBe(false);
+  });
+});
 
 describe('isPermissionDialogVisible', () => {
   test('matches "Bash command requires permission" prompts', () => {

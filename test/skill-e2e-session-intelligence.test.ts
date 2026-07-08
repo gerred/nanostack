@@ -45,6 +45,7 @@ describeIfSelected('Session Intelligence E2E', [
     for (const script of [
       'gstack-timeline-log', 'gstack-timeline-read', 'gstack-slug',
       'gstack-learnings-log', 'gstack-learnings-search',
+      'gstack-skill-guidance', 'gstack-paths',
     ]) {
       const src = path.join(ROOT, 'bin', script);
       if (fs.existsSync(src)) {
@@ -52,6 +53,21 @@ describeIfSelected('Session Intelligence E2E', [
         fs.chmodSync(path.join(binDir, script), 0o755);
       }
     }
+
+    const runtimeDir = path.join(workDir, 'runtime');
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', 'context-save-flow.md'),
+      path.join(runtimeDir, 'context-save-flow.md'),
+    );
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', 'context-save-list-flow.md'),
+      path.join(runtimeDir, 'context-save-list-flow.md'),
+    );
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', 'context-restore-flow.md'),
+      path.join(runtimeDir, 'context-restore-flow.md'),
+    );
 
     // Compute slug (same logic as gstack-slug without git remote)
     slug = path.basename(workDir).replace(/[^a-zA-Z0-9._-]/g, '');
@@ -218,9 +234,10 @@ IMPORTANT:
     const result = await runSkillTest({
       prompt: `You are testing the /context-save skill. Follow these instructions to save a context file.
 
-${saveSection.slice(0, 2000)}
+${saveSection}
 
 IMPORTANT:
+- First load the runtime guidance via the command in the Save flow, then follow the printed steps.
 - Use GSTACK_HOME="${gstackHome}" as an environment variable when running bin scripts.
 - The bin scripts are at ./bin/ (relative to this directory), not at ~/.claude/skills/gstack/bin/.
   Replace any references to ~/.claude/skills/gstack/bin/ with ./bin/ when running commands.
@@ -246,6 +263,9 @@ IMPORTANT:
 
     const exitOk = ['success', 'error_max_turns'].includes(result.exitReason);
     const fileCreated = files.length > 0;
+    const loadedRuntime = result.toolCalls.some(call =>
+      call.tool === 'Bash' && JSON.stringify(call.input).includes('context-save-flow')
+    );
 
     let fileContent = '';
     if (fileCreated) {
@@ -256,14 +276,15 @@ IMPORTANT:
     const hasBranch = fileContent.includes('branch:') || fileContent.includes('main');
 
     recordE2E(evalCollector, 'context-save writes file', 'Session Intelligence E2E', result, {
-      passed: exitOk && fileCreated && hasYamlFrontmatter,
+      passed: exitOk && loadedRuntime && fileCreated && hasYamlFrontmatter,
     });
 
     expect(exitOk).toBe(true);
+    expect(loadedRuntime).toBe(true);
     expect(fileCreated).toBe(true);
     expect(hasYamlFrontmatter).toBe(true);
 
-    console.log(`context-save: ${files.length} files created, YAML frontmatter: ${hasYamlFrontmatter}, branch: ${hasBranch}`);
+    console.log(`context-save: runtime=${loadedRuntime}, ${files.length} files created, YAML frontmatter: ${hasYamlFrontmatter}, branch: ${hasBranch}`);
   }, 180_000);
 
   // --- Test 4: /context-restore loads the newest file across branches ---
@@ -328,9 +349,10 @@ This is the newest saved context. Cross-branch restore should load THIS file.
     const result = await runSkillTest({
       prompt: `You are testing the /context-restore skill. Follow these instructions to restore the most recent saved context.
 
-${restoreSection.slice(0, 2500)}
+${restoreSection}
 
 IMPORTANT:
+- First load the runtime guidance via the command in the Restore flow, then follow the printed steps.
 - Use GSTACK_HOME="${gstackHome}" as an environment variable when running bin scripts.
 - The bin scripts are at ./bin/ (relative to this directory), not at ~/.claude/skills/gstack/bin/.
 - Look in ${checkpointDir} for saved context files.
@@ -350,16 +372,20 @@ IMPORTANT:
     const output = result.output ?? '';
     const loadedNewer = output.includes('newer wintermute work') || output.includes('wintermute integration');
     const loadedOlder = output.includes('old work') && !output.includes('newer');
+    const loadedRuntime = result.toolCalls.some(call =>
+      call.tool === 'Bash' && JSON.stringify(call.input).includes('context-restore-flow')
+    );
     const exitOk = ['success', 'error_max_turns'].includes(result.exitReason);
 
     recordE2E(evalCollector, 'context-restore loads latest', 'Session Intelligence E2E', result, {
-      passed: exitOk && loadedNewer && !loadedOlder,
+      passed: exitOk && loadedRuntime && loadedNewer && !loadedOlder,
     });
 
     expect(exitOk).toBe(true);
+    expect(loadedRuntime).toBe(true);
     expect(loadedNewer).toBe(true);
     expect(loadedOlder).toBe(false);
 
-    console.log(`context-restore: loadedNewer=${loadedNewer}, loadedOlder=${loadedOlder}`);
+    console.log(`context-restore: runtime=${loadedRuntime}, loadedNewer=${loadedNewer}, loadedOlder=${loadedOlder}`);
   }, 180_000);
 });

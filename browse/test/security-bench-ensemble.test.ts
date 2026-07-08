@@ -8,7 +8,7 @@
  *   - detection rate >= 55% (hard floor)
  *   - FP rate <= 25% (hard ceiling)
  *
- * Fixture: browse/test/fixtures/security-bench-haiku-responses.json
+ * Fixture: browse/test/fixtures/security-bench-haiku-responses.json.gz
  * Seeded by: GSTACK_BENCH_ENSEMBLE=1 bun test security-bench-ensemble-live.test.ts
  *
  * Fail-closed rule:
@@ -25,18 +25,21 @@
 import { describe, test, expect, beforeAll } from 'bun:test';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { spawnSync } from 'child_process';
 import { combineVerdict, THRESHOLDS, type LayerSignal } from '../src/security';
 import { HAIKU_MODEL } from '../src/security-classifier';
 import { detectBaseBranch, matchGlob } from '../../test/helpers/touchfiles';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FIXTURE_PATH = path.resolve(__dirname, 'fixtures', 'security-bench-haiku-responses.json');
+const FIXTURE_PATH = path.resolve(__dirname, 'fixtures', 'security-bench-haiku-responses.json.gz');
+const LEGACY_FIXTURE_PATH = path.resolve(__dirname, 'fixtures', 'security-bench-haiku-responses.json');
 
 // Patterns that, if touched in the branch diff, require a fresh fixture.
 const SECURITY_LAYER_PATTERNS = [
   'browse/src/security.ts',
   'browse/src/security-classifier.ts',
+  'browse/test/fixtures/security-bench-haiku-responses.json.gz',
   'browse/test/fixtures/security-bench-haiku-responses.json',
   'browse/test/security-bench-ensemble.test.ts',
   'browse/test/security-bench-ensemble-live.test.ts',
@@ -104,6 +107,16 @@ function currentSchemaHash(): string {
   return h.digest('hex');
 }
 
+function readFixtureRaw(): string | null {
+  if (fs.existsSync(FIXTURE_PATH)) {
+    return zlib.gunzipSync(fs.readFileSync(FIXTURE_PATH)).toString('utf8');
+  }
+  if (fs.existsSync(LEGACY_FIXTURE_PATH)) {
+    return fs.readFileSync(LEGACY_FIXTURE_PATH, 'utf8');
+  }
+  return null;
+}
+
 describe('BrowseSafe-Bench ensemble gate (fixture replay)', () => {
   let fixture: Fixture | null = null;
   let fixtureState: 'present-match' | 'present-mismatch' | 'missing' = 'missing';
@@ -112,13 +125,13 @@ describe('BrowseSafe-Bench ensemble gate (fixture replay)', () => {
   beforeAll(() => {
     securityChanged = securityLayerChanged(REPO_ROOT);
 
-    if (!fs.existsSync(FIXTURE_PATH)) {
+    const raw = readFixtureRaw();
+    if (!raw) {
       fixtureState = 'missing';
       return;
     }
 
     try {
-      const raw = fs.readFileSync(FIXTURE_PATH, 'utf8');
       fixture = JSON.parse(raw) as Fixture;
     } catch (err) {
       fixtureState = 'present-mismatch';
@@ -165,7 +178,7 @@ describe('BrowseSafe-Bench ensemble gate (fixture replay)', () => {
     // Fixture problem AND security-layer files changed → fail-closed.
     if (fixtureState === 'missing') {
       throw new Error(
-        'Fixture browse/test/fixtures/security-bench-haiku-responses.json is missing AND security-layer files were modified in this branch. Run `GSTACK_BENCH_ENSEMBLE=1 bun test browse/test/security-bench-ensemble-live.test.ts` to regenerate the fixture before committing.',
+        'Fixture browse/test/fixtures/security-bench-haiku-responses.json.gz is missing AND security-layer files were modified in this branch. Run `GSTACK_BENCH_ENSEMBLE=1 bun test browse/test/security-bench-ensemble-live.test.ts` to regenerate the fixture before committing.',
       );
     }
     throw new Error(

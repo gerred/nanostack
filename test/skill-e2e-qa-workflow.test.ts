@@ -14,10 +14,32 @@ import * as os from 'os';
 
 const evalCollector = createEvalCollector('e2e-qa-workflow');
 
+function installRuntimeGuidance(workDir: string, runtimeFiles: string[]): string {
+  const home = path.join(workDir, '.home');
+  const roots = [
+    workDir,
+    path.join(home, '.claude', 'skills', 'gstack'),
+  ];
+
+  for (const root of roots) {
+    fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'runtime'), { recursive: true });
+    const target = path.join(root, 'bin', 'gstack-skill-guidance');
+    fs.copyFileSync(path.join(ROOT, 'bin', 'gstack-skill-guidance'), target);
+    fs.chmodSync(target, 0o755);
+    for (const file of runtimeFiles) {
+      fs.copyFileSync(path.join(ROOT, 'runtime', file), path.join(root, 'runtime', file));
+    }
+  }
+
+  return home;
+}
+
 // --- B4: QA skill E2E ---
 
 describeIfSelected('QA skill E2E', ['qa-quick'], () => {
   let qaDir: string;
+  let qaHome: string;
   let testServer: ReturnType<typeof startTestServer>;
 
   beforeAll(() => {
@@ -27,6 +49,7 @@ describeIfSelected('QA skill E2E', ['qa-quick'], () => {
 
     // Copy qa skill files into tmpDir
     copyDirSync(path.join(ROOT, 'qa'), path.join(qaDir, 'qa'));
+    qaHome = installRuntimeGuidance(qaDir, ['qa-methodology.md']);
 
     // Create report directory
     fs.mkdirSync(path.join(qaDir, 'qa-reports'), { recursive: true });
@@ -56,6 +79,7 @@ Write your report to ${qaDir}/qa-reports/qa-report.md`,
       timeout: 240_000,
       testName: 'qa-quick',
       runId,
+      env: { HOME: qaHome },
     });
 
     logCost('/qa quick', result);
@@ -75,6 +99,7 @@ Write your report to ${qaDir}/qa-reports/qa-report.md`,
 
 describeIfSelected('QA-Only skill E2E', ['qa-only-no-fix'], () => {
   let qaOnlyDir: string;
+  let qaOnlyHome: string;
   let testServer: ReturnType<typeof startTestServer>;
 
   beforeAll(() => {
@@ -84,6 +109,7 @@ describeIfSelected('QA-Only skill E2E', ['qa-only-no-fix'], () => {
 
     // Copy qa-only skill files
     copyDirSync(path.join(ROOT, 'qa-only'), path.join(qaOnlyDir, 'qa-only'));
+    qaOnlyHome = installRuntimeGuidance(qaOnlyDir, ['qa-methodology.md', 'qa-only-reporting.md']);
 
     // Copy qa templates (qa-only references qa/templates/qa-report-template.md)
     fs.mkdirSync(path.join(qaOnlyDir, 'qa', 'templates'), { recursive: true });
@@ -126,6 +152,7 @@ Write your report to ${qaOnlyDir}/qa-reports/qa-only-report.md`,
       timeout: 180_000,
       testName: 'qa-only-no-fix',
       runId,
+      env: { HOME: qaOnlyHome },
     });
 
     logCost('/qa-only', result);
@@ -158,10 +185,116 @@ Write your report to ${qaOnlyDir}/qa-reports/qa-only-report.md`,
   }, 240_000);
 });
 
+// --- QA Fix Loop Runtime E2E ---
+
+describeIfSelected('QA Fix Loop Runtime E2E', ['qa-fix-loop-runtime'], () => {
+  let workDir: string;
+  let homeDir: string;
+
+  afterAll(() => {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
+  });
+
+  testConcurrentIfSelected('qa-fix-loop-runtime', async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-qa-fix-loop-runtime-'));
+    fs.mkdirSync(path.join(workDir, 'qa'), { recursive: true });
+    fs.copyFileSync(
+      path.join(ROOT, 'qa', 'SKILL.md'),
+      path.join(workDir, 'qa', 'SKILL.md'),
+    );
+    homeDir = installRuntimeGuidance(workDir, [
+      'qa-methodology.md',
+      'qa-triage.md',
+      'qa-fix-loop.md',
+      'qa-final-reporting.md',
+    ]);
+
+    const outFile = path.join(workDir, 'qa-fix-loop-summary.md');
+    const result = await runSkillTest({
+      prompt: `Read qa/SKILL.md for the /qa workflow.
+
+Find Phases 1-6: QA Baseline, Phase 7: Triage, Phase 8: Fix Loop, and Phase 9: Final QA. Load the detailed runtime workflows exactly as the skill instructs. If needed, use:
+- ./bin/gstack-skill-guidance --section qa-methodology
+- ./bin/gstack-skill-guidance --section qa-triage
+- ./bin/gstack-skill-guidance --section qa-fix-loop
+- ./bin/gstack-skill-guidance --section qa-final-reporting
+
+Write ${outFile} with:
+1. The baseline modes, Phase 1-6 workflow, health score rubric, framework-specific guidance, screenshot visibility rule, and anti-refusal browser rule.
+2. The output structure, tier triage rules, deferred classification, and component/page learnings refresh.
+3. The source-location and minimal-fix rules.
+4. The one-commit-per-fix rule and commit message shape.
+5. The re-test evidence required after each fix.
+6. The verified / best-effort / reverted classifications.
+7. The regression-test skip rules, codepath tracing requirements, attribution comment, and test command behavior.
+8. The WTF-likelihood calculation, STOP threshold, and 50-fix hard cap.
+9. The final QA, report destinations, PR summary, and TODOS.md update contract.
+
+Stop after writing the summary. Do not inspect source files, do not run a real QA pass, do not modify files, and do not commit.`,
+      workingDirectory: workDir,
+      maxTurns: 10,
+      timeout: 180_000,
+      testName: 'qa-fix-loop-runtime',
+      runId,
+      env: { HOME: homeDir },
+      model: 'claude-sonnet-4-6',
+    });
+
+    logCost('/qa fix-loop runtime', result);
+    recordE2E(evalCollector, '/qa-fix-loop-runtime', 'QA Fix Loop Runtime E2E', result, {
+      passed: result.exitReason === 'success',
+    });
+    expect(result.exitReason).toBe('success');
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('qa-methodology')
+    )).toBe(true);
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('qa-fix-loop')
+    )).toBe(true);
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('qa-triage')
+    )).toBe(true);
+    expect(result.toolCalls.some(call =>
+      call.tool === 'Bash' && String(call.input?.command ?? call.input ?? '').includes('qa-final-reporting')
+    )).toBe(true);
+
+    expect(fs.existsSync(outFile)).toBe(true);
+    const summary = fs.readFileSync(outFile, 'utf-8');
+    expect(summary).toMatch(/Diff-aware/i);
+    expect(summary).toMatch(/Phase 1/i);
+    expect(summary).toMatch(/Wrap Up/i);
+    expect(summary).toMatch(/Health Score Rubric/i);
+    expect(summary).toMatch(/Framework-Specific Guidance/i);
+    expect(summary).toMatch(/Anti-Refusal Browser Rule|browser-based testing/i);
+    expect(summary).toMatch(/output structure|qa-reports/i);
+    expect(summary).toMatch(/Quick|Standard|Exhaustive/);
+    expect(summary).toMatch(/deferred/i);
+    expect(summary).toMatch(/checkout-button|component|page/i);
+    expect(summary).toMatch(/minimal fix/i);
+    expect(summary).toMatch(/one[\s-]+commit[\s-]+per[\s-]+fix/i);
+    expect(summary).toContain('fix(qa): ISSUE-NNN');
+    expect(summary).toMatch(/before\/after screenshot|screenshot pair/i);
+    expect(summary).toContain('snapshot -D');
+    expect(summary).toContain('verified');
+    expect(summary).toContain('best-effort');
+    expect(summary).toContain('reverted');
+    expect(summary).toMatch(/Regression Test/i);
+    expect(summary).toMatch(/codepath|data flow/i);
+    expect(summary).toContain('Found by /qa');
+    expect(summary).toMatch(/WTF-LIKELIHOOD|WTF-likelihood/i);
+    expect(summary).toMatch(/20%/);
+    expect(summary).toMatch(/50 fixes/);
+    expect(summary).toMatch(/final QA/i);
+    expect(summary).toMatch(/PR Summary/i);
+    expect(summary).toMatch(/TODOS\.md/);
+  }, 240_000);
+});
+
 // --- QA Fix Loop E2E ---
 
 describeIfSelected('QA Fix Loop E2E', ['qa-fix-loop'], () => {
   let qaFixDir: string;
+  let qaFixHome: string;
   let qaFixServer: ReturnType<typeof Bun.serve> | null = null;
 
   beforeAll(() => {
@@ -170,6 +303,12 @@ describeIfSelected('QA Fix Loop E2E', ['qa-fix-loop'], () => {
 
     // Copy qa skill files
     copyDirSync(path.join(ROOT, 'qa'), path.join(qaFixDir, 'qa'));
+    qaFixHome = installRuntimeGuidance(qaFixDir, [
+      'qa-methodology.md',
+      'qa-triage.md',
+      'qa-fix-loop.md',
+      'qa-final-reporting.md',
+    ]);
 
     // Create a simple HTML page with obvious fixable bugs
     fs.writeFileSync(path.join(qaFixDir, 'index.html'), `<!DOCTYPE html>
@@ -248,6 +387,7 @@ This is a test+fix loop: find bugs, fix them in the source code, commit each fix
       timeout: 420_000,
       testName: 'qa-fix-loop',
       runId,
+      env: { HOME: qaFixHome },
     });
 
     logCost('/qa fix loop', result);

@@ -133,6 +133,14 @@ export function isTrustDialogVisible(visible: string): boolean {
   return visible.includes('trust this folder');
 }
 
+/** Detect Claude Code's startup prompt for an ANTHROPIC_API_KEY from env. */
+export function isCustomApiKeyPromptVisible(visible: string): boolean {
+  const collapsed = visible.replace(/\s+/g, '');
+  return /DetectedacustomAPIkeyinyourenvironment/i.test(collapsed) &&
+    /DoyouwanttousethisAPIkey\?/i.test(collapsed) &&
+    /ANTHROPIC_API_KEY/i.test(visible);
+}
+
 /**
  * Detect plan-mode's native "ready to execute" confirmation. Tests both the
  * spaced and whitespace-collapsed forms because stripAnsi removes cursor-
@@ -149,8 +157,8 @@ export function isPlanReadyVisible(visible: string): boolean {
 /**
  * Detect the AUTO_DECIDE preamble template firing. The model prints
  * "Auto-decided <summary> → <option> (your preference). Change with /plan-tune."
- * when it short-circuits an AskUserQuestion via the question-tuning resolver
- * (`scripts/resolvers/question-tuning.ts:26`). The "Auto-decided ..." stem +
+ * when it short-circuits an AskUserQuestion via the Question Tuning runtime
+ * guidance (`bin/gstack-skill-guidance`). The "Auto-decided ..." stem +
  * "(your preference)" tail combination is the tightest signal. Whitespace-
  * collapsed forms covered for the same TTY-rendering reason as
  * isPlanReadyVisible.
@@ -1199,6 +1207,24 @@ export async function launchClaudePty(
   // doesn't exist on this run.
   const trustWatcherStop = setTimeout(() => clearInterval(trustWatcher), 15_000);
 
+  // Auto-handle Claude Code's startup prompt when ANTHROPIC_API_KEY is set.
+  // This is not a skill AskUserQuestion; it appears before slash-command input
+  // and blocks paid evals in shells that intentionally provide an API key.
+  let apiKeyPromptHandled = false;
+  const apiKeyPromptWatcher = setInterval(() => {
+    if (apiKeyPromptHandled || exited) return;
+    const visible = stripAnsi(buffer);
+    if (isCustomApiKeyPromptVisible(visible)) {
+      apiKeyPromptHandled = true;
+      try {
+        proc.terminal?.write?.('1\r');
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 200);
+  const apiKeyPromptWatcherStop = setTimeout(() => clearInterval(apiKeyPromptWatcher), 60_000);
+
   function send(data: string): void {
     if (exited) return;
     try {
@@ -1277,6 +1303,8 @@ export async function launchClaudePty(
     clearTimeout(wallTimer);
     clearTimeout(trustWatcherStop);
     clearInterval(trustWatcher);
+    clearTimeout(apiKeyPromptWatcherStop);
+    clearInterval(apiKeyPromptWatcher);
     if (exited) return;
     try {
       proc.kill?.('SIGINT');

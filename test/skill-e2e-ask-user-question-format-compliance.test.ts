@@ -21,9 +21,9 @@
  * of defense for a format-discipline regression that previously ate ~6
  * weeks of compliance drift before it was noticed.
  *
- * Trigger choice: /plan-ceo-review fires its mode-selection AskUserQuestion
- * deterministically and early (Step 0F), so we don't need to drive
- * through any prior questions to reach a format check.
+ * Trigger choice: /plan-ceo-review fires an early target-selection
+ * AskUserQuestion when invoked without an explicit target, so we don't need
+ * to drive through the review to reach a format check.
  *
  * See test/helpers/claude-pty-runner.ts for runner internals.
  */

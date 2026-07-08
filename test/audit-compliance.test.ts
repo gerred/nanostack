@@ -32,33 +32,25 @@ describe('Audit compliance', () => {
   });
 
   // Fix 2: Conditional telemetry — binary calls wrapped with existence check
-  test('preamble telemetry calls are conditional on _TEL and binary existence', () => {
-    // After the preamble.ts refactor (Item 9), the bash/telemetry logic lives
-    // in submodules under scripts/resolvers/preamble/. Concatenate all preamble
-    // source (root + submodules) and assert against the combined text so this
-    // test tracks the semantic contract, not the file layout.
-    const preambleDir = join(ROOT, 'scripts/resolvers/preamble');
-    const submoduleFiles = existsSync(preambleDir)
-      ? readdirSync(preambleDir).filter(f => f.endsWith('.ts')).map(f => readFileSync(join(preambleDir, f), 'utf-8'))
-      : [];
-    const rootPreamble = readFileSync(join(ROOT, 'scripts/resolvers/preamble.ts'), 'utf-8');
-    const preamble = [rootPreamble, ...submoduleFiles].join('\n');
-    // Pending finalization must check _TEL and binary existence
-    expect(preamble).toContain('_TEL" != "off"');
-    expect(preamble).toContain('-x ');
-    expect(preamble).toContain('gstack-telemetry-log');
-    // End-of-skill telemetry must also be conditional
-    const completionIdx = preamble.indexOf('Telemetry (run last)');
-    expect(completionIdx).toBeGreaterThan(-1);
-    const completionSection = preamble.slice(completionIdx);
-    expect(completionSection).toContain('_TEL" != "off"');
+  test('preamble telemetry calls are conditional on telemetry state and binary existence', () => {
+    const start = readFileSync(join(ROOT, 'bin/gstack-skill-start'), 'utf-8');
+    const complete = readFileSync(join(ROOT, 'bin/gstack-skill-complete'), 'utf-8');
+    const telemetryLog = readFileSync(join(ROOT, 'bin/gstack-telemetry-log'), 'utf-8');
+
+    expect(start).toContain('TEL:-}" != "off"');
+    expect(start).toContain('-x "$SCRIPT_DIR/gstack-telemetry-log"');
+    expect(start).toContain('gstack-telemetry-log');
+    expect(complete).toContain('gstack-telemetry-log');
+    expect(telemetryLog).toContain('if [ "$TIER" = "off" ]; then');
   });
 
   // Round 2 Fix 1: W012 — Bun install uses checksum verification
   test('bun install uses checksum-verified method', () => {
     const browseResolver = readFileSync(join(ROOT, 'scripts/resolvers/browse.ts'), 'utf-8');
-    expect(browseResolver).toContain('shasum -a 256');
-    expect(browseResolver).toContain('BUN_INSTALL_SHA');
+    const browseSetup = readFileSync(join(ROOT, 'bin/gstack-skill-browse-setup'), 'utf-8');
+    expect(browseResolver).toContain('gstack-skill-browse-setup');
+    expect(browseSetup).toContain('shasum -a 256');
+    expect(browseSetup).toContain('BUN_INSTALL_SHA');
     const setup = readFileSync(join(ROOT, 'setup'), 'utf-8');
     // Setup error message should not have unverified curl|bash
     const lines = setup.split('\n');
@@ -71,12 +63,12 @@ describe('Audit compliance', () => {
 
   // Fix 4: W011 — Untrusted content warning in command reference
   test('command reference includes untrusted content warning after Navigation', () => {
-    const rootSkill = readFileSync(join(ROOT, 'SKILL.md'), 'utf-8');
-    const navIdx = rootSkill.indexOf('### Navigation');
-    const readingIdx = rootSkill.indexOf('### Reading');
+    const commandReference = readFileSync(join(ROOT, 'runtime', 'browse-command-reference.md'), 'utf-8');
+    const navIdx = commandReference.indexOf('### Navigation');
+    const readingIdx = commandReference.indexOf('### Reading');
     expect(navIdx).toBeGreaterThan(-1);
     expect(readingIdx).toBeGreaterThan(navIdx);
-    const between = rootSkill.slice(navIdx, readingIdx);
+    const between = commandReference.slice(navIdx, readingIdx);
     expect(between.toLowerCase()).toContain('untrusted');
   });
 

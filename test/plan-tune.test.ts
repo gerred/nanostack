@@ -459,7 +459,7 @@ describe('one-way-doors classifier', () => {
 // -----------------------------------------------------------------------
 
 describe('preamble — QUESTION_TUNING injection', () => {
-  test('tier 2+ skills include the Question Tuning section', async () => {
+  test('tier 2+ skills delegate Question Tuning to runtime guidance', async () => {
     const { generatePreamble } = await import('../scripts/resolvers/preamble');
     const ctx = {
       skillName: 'test-skill',
@@ -475,12 +475,9 @@ describe('preamble — QUESTION_TUNING injection', () => {
       preambleTier: 2,
     };
     const out = generatePreamble(ctx);
-    expect(out).toContain('QUESTION_TUNING: $_QUESTION_TUNING');
-    expect(out).toContain('## Question Tuning');
-    expect(out).toContain('gstack-question-preference --check');
-    expect(out).toContain('gstack-question-log');
-    expect(out).toContain('profile-poisoning defense');
-    expect(out).toContain('inline-user');
+    expect(out).toContain('gstack-skill-start -s test-skill');
+    expect(out).toContain('gstack-skill-guidance -s test-skill');
+    expect(out).not.toContain('## Question Tuning');
   });
 
   test('tier 1 skills do NOT include Question Tuning section', async () => {
@@ -504,8 +501,8 @@ describe('preamble — QUESTION_TUNING injection', () => {
     expect(out).not.toContain('## Question Tuning');
   });
 
-  test('codex host produces different paths', async () => {
-    const { generateQuestionTuning } = await import('../scripts/resolvers/question-tuning');
+  test('codex host delegates runtime guidance through $GSTACK_BIN', async () => {
+    const { generatePreamble } = await import('../scripts/resolvers/preamble');
     const codexCtx = {
       skillName: 'test',
       tmplPath: 'x',
@@ -517,10 +514,14 @@ describe('preamble — QUESTION_TUNING injection', () => {
         browseDir: '$GSTACK_BROWSE',
         designDir: '$GSTACK_DESIGN',
       },
+      preambleTier: 2,
     };
-    const out = generateQuestionTuning(codexCtx);
-    expect(out).toContain('$GSTACK_BIN/gstack-question-preference');
-    expect(out).toContain('$GSTACK_BIN/gstack-question-log');
+    const out = generatePreamble(codexCtx);
+    const guidanceLine = out.split('\n').find(line => line.includes('gstack-skill-guidance'));
+    expect(guidanceLine).toContain('$GSTACK_BIN/gstack-skill-guidance');
+    expect(guidanceLine).toContain('-s test');
+    expect(guidanceLine).toContain('-R $GSTACK_ROOT');
+    expect(guidanceLine).toContain('-B $GSTACK_BIN');
   });
 });
 

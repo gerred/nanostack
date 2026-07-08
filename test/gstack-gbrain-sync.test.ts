@@ -7,23 +7,46 @@
  * preview + state file lifecycle + flag composition.
  */
 
-import { describe, it, expect } from "bun:test";
+import { afterAll, describe, it, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 
 const SCRIPT = join(import.meta.dir, "..", "bin", "gstack-gbrain-sync.ts");
+const FAKE_BIN = mkdtempSync(join(tmpdir(), "gstack-gbrain-sync-bin-"));
+
+writeFileSync(
+  join(FAKE_BIN, "gbrain"),
+  "#!/usr/bin/env bash\n" +
+    "case \"$1 $2\" in\n" +
+    "  \"--version \"*) echo 'gbrain 0.25.1'; exit 0 ;;\n" +
+    "  *) exit 0 ;;\n" +
+    "esac\n",
+  { mode: 0o755 },
+);
+
+afterAll(() => {
+  rmSync(FAKE_BIN, { recursive: true, force: true });
+});
 
 function makeTestHome(): string {
   return mkdtempSync(join(tmpdir(), "gstack-gbrain-sync-"));
+}
+
+function testEnv(env: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...process.env,
+    ...env,
+    PATH: `${FAKE_BIN}:${env.PATH ?? process.env.PATH ?? "/usr/bin:/bin"}`,
+  };
 }
 
 function runScript(args: string[], env: Record<string, string> = {}): { stdout: string; stderr: string; exitCode: number } {
   const result = spawnSync("bun", [SCRIPT, ...args], {
     encoding: "utf-8",
     timeout: 60000,
-    env: { ...process.env, ...env },
+    env: testEnv(env),
   });
   return {
     stdout: result.stdout || "",
@@ -134,7 +157,7 @@ describe("gstack-gbrain-sync CLI", () => {
         encoding: "utf-8",
         timeout: 60000,
         cwd: repo,
-        env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+        env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
       });
       expect(r.status).toBe(0);
       const m = (r.stdout || "").match(/gbrain sources add (\S+)/);
@@ -164,7 +187,7 @@ describe("gstack-gbrain-sync CLI", () => {
       encoding: "utf-8",
       timeout: 60000,
       cwd: repo,
-      env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+      env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
     });
     expect(r.status).toBe(0);
     const m = (r.stdout || "").match(/gbrain sources add (\S+)/);
@@ -199,7 +222,7 @@ describe("gstack-gbrain-sync CLI", () => {
       encoding: "utf-8",
       timeout: 60000,
       cwd: repo,
-      env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+      env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
     });
     expect(r.status).toBe(0);
     const m = (r.stdout || "").match(/gbrain sources add (\S+)/);
@@ -367,7 +390,7 @@ describe("gstack-gbrain-sync CLI", () => {
         encoding: "utf-8",
         timeout: 60000,
         cwd,
-        env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+        env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
       });
       expect(r.status).toBe(0);
       const m = (r.stdout || "").match(/gbrain sources add (\S+)/);
@@ -403,7 +426,7 @@ describe("gstack-gbrain-sync CLI", () => {
         encoding: "utf-8",
         timeout: 60000,
         cwd: repo,
-        env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+        env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
       });
       expect(r.status).toBe(0);
       const m = (r.stdout || "").match(/gbrain sources add (\S+)/);
@@ -431,7 +454,7 @@ describe("gstack-gbrain-sync CLI", () => {
       encoding: "utf-8",
       timeout: 60000,
       cwd: repo,
-      env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+      env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
     });
     expect(r.status).toBe(0);
     // The dry-run preview shows what WOULD run; the live path will also
@@ -467,7 +490,7 @@ describe("gstack-gbrain-sync CLI", () => {
       encoding: "utf-8",
       timeout: 60000,
       cwd: repo,
-      env: { ...process.env, HOME: home, GSTACK_HOME: gstackHome },
+      env: testEnv({ HOME: home, GSTACK_HOME: gstackHome }),
     });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/gbrain sources attach gstack-code-/);

@@ -1,4 +1,5 @@
 import type { TemplateContext } from './types';
+import { generateRuntimeSection } from './utility';
 
 /**
  * {{MAKE_PDF_SETUP}} — emits the shell preamble that resolves $P to the
@@ -47,4 +48,12 @@ Output contract:
 - \`stdout\`: ONLY the output path on success. One line.
 - \`stderr\`: progress (\`Rendering HTML... Generating PDF...\`) unless \`--quiet\`.
 - Exit 0 success / 1 bad args / 2 render error / 3 Paged.js timeout / 4 browse unavailable.`;
+}
+
+export function generateMakePdfReference(ctx: TemplateContext): string {
+  return generateRuntimeSection(ctx, {
+    section: 'make-pdf-reference',
+    error: 'MAKE_PDF_REFERENCE_ERROR',
+    runtime: 'make-pdf-reference.md',
+  });
 }

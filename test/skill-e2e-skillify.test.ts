@@ -41,6 +41,22 @@ import * as os from 'os';
 
 const evalCollector = createEvalCollector('e2e-skillify');
 
+function installRuntimeGuidance(workDir: string, runtimeFiles: string[]) {
+  fs.mkdirSync(path.join(workDir, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(workDir, 'runtime'), { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, 'bin', 'gstack-skill-guidance'),
+    path.join(workDir, 'bin', 'gstack-skill-guidance'),
+  );
+  fs.chmodSync(path.join(workDir, 'bin', 'gstack-skill-guidance'), 0o755);
+  for (const file of runtimeFiles) {
+    fs.copyFileSync(
+      path.join(ROOT, 'runtime', file),
+      path.join(workDir, 'runtime', file),
+    );
+  }
+}
+
 // ─── Shared workdir setup ───────────────────────────────────────
 
 interface Workdir {
@@ -98,6 +114,9 @@ function setupSkillifyWorkdir(suffix: string, installSkills: string[] = ['scrape
       fs.copyFileSync(src, path.join(binDir, script));
       fs.chmodSync(path.join(binDir, script), 0o755);
     }
+  }
+  if (installSkills.includes('scrape')) {
+    installRuntimeGuidance(workDir, ['scrape-prototype-flow.md']);
   }
 
   fs.writeFileSync(path.join(workDir, 'CLAUDE.md'), `# Project Instructions
@@ -459,4 +478,94 @@ Use HOME=${workDir}. Do NOT commit the skill.`,
     expect(stagingLeftovers.length).toBe(0);
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
   }, 420_000);
+});
+
+describeIfSelected('Skillify Runtime Contract E2E', ['skillify-runtime-contracts'], () => {
+  let runtimeDir: string;
+
+  beforeAll(() => {
+    runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-e2e-skillify-runtime-'));
+    fs.mkdirSync(path.join(runtimeDir, 'skillify'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'skillify', 'SKILL.md'), path.join(runtimeDir, 'skillify', 'SKILL.md'));
+    installRuntimeGuidance(runtimeDir, [
+      'skillify-provenance-naming.md',
+      'skillify-artifact-synthesis.md',
+      'skillify-stage-approval.md',
+      'skillify-verify-limits.md',
+    ]);
+  });
+
+  afterAll(() => {
+    try { fs.rmSync(runtimeDir, { recursive: true, force: true }); } catch {}
+    finalizeEvalCollector(evalCollector);
+  });
+
+  testConcurrentIfSelected('skillify-runtime-contracts', async () => {
+    const summaryPath = path.join(runtimeDir, 'skillify-runtime-summary.md');
+    const guidance = path.join(runtimeDir, 'bin', 'gstack-skill-guidance');
+    const result = await runSkillTest({
+      prompt: `Read skillify/SKILL.md.
+
+Find the four skillify runtime loader instructions. Run these exact commands:
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section skillify-provenance-naming
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section skillify-artifact-synthesis
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section skillify-stage-approval
+${guidance} --skill-root ${runtimeDir} --bin-dir ${path.join(runtimeDir, 'bin')} --section skillify-verify-limits
+
+Use the output to write ${summaryPath}. The summary must include:
+- the iron contract, exact no-/scrape refusal message, 10-turn provenance guard, match-path exclusion, naming constraints, trigger count, tier-shadowing check, and name/tier AskUserQuestion
+- final-attempt-only synthesis, parseFromHtml purity, fixture capture path and filename rule, script.test.ts required shape assertions, and canonical browse-client.ts copy
+- stageSkill file map, generated browser-skill SKILL.md frontmatter, $B skill test plus bun fallback, retry/discard behavior, approval gate, commitSkill, collision handling, and discardStaged
+- post-commit $B skill list/run verification, final success line, limits, and what /skillify explicitly does not do
+
+Do not create a browser skill. This is a runtime-loading verification only.`,
+      workingDirectory: runtimeDir,
+      maxTurns: 8,
+      timeout: 180_000,
+      allowedTools: ['Bash', 'Read', 'Write'],
+      testName: 'skillify-runtime-contracts',
+      runId,
+    });
+
+    logCost('skillify-runtime-contracts', result);
+    recordE2E(evalCollector, 'skillify runtime contracts stay loadable', 'Skillify Runtime Contract E2E', result, {
+      passed: fs.existsSync(summaryPath) && ['success', 'error_max_turns'].includes(result.exitReason),
+    });
+
+    expect(['success', 'error_max_turns']).toContain(result.exitReason);
+    expect(fs.existsSync(summaryPath)).toBe(true);
+    const summary = fs.readFileSync(summaryPath, 'utf-8');
+    expect(summary).toContain('Iron Contract');
+    expect(summary).toContain('No recent /scrape result found');
+    expect(summary).toMatch(/10.*agent turns|at most 10/i);
+    expect(summary).toMatch(/match-path/i);
+    expect(summary).toMatch(/3\D*5\D*trigger/i);
+    expect(summary).toMatch(/tier-shadow/i);
+    expect(summary).toContain('parseFromHtml');
+    expect(summary).toMatch(/Pure function|pure parser/i);
+    expect(summary).toContain('/tmp/skillify-fixture');
+    expect(summary).toContain('script.test.ts');
+    expect(summary).toContain('browse-client.ts');
+    expect(summary).toContain('stageSkill');
+    expect(summary).toContain('trusted: false');
+    expect(summary).toContain('$B skill test');
+    expect(summary).toMatch(/bun test script\.test\.ts/i);
+    expect(summary).toContain('discardStaged');
+    expect(summary).toContain('commitSkill');
+    expect(summary).toMatch(/already exists|collision/i);
+    expect(summary).toContain('$B skill run <name>');
+    expect(summary).toMatch(/Future \/scrape calls/i);
+    expect(summary).toMatch(/Bun runtime required/i);
+    expect(summary).toMatch(/does not do|non-goals/i);
+
+    const commands = bashCommands(result);
+    for (const section of [
+      'skillify-provenance-naming',
+      'skillify-artifact-synthesis',
+      'skillify-stage-approval',
+      'skillify-verify-limits',
+    ]) {
+      expect(commands.some(command => command.includes(section))).toBe(true);
+    }
+  }, 210_000);
 });

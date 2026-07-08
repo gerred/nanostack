@@ -20,6 +20,14 @@ import { EvalCollector } from './helpers/eval-store';
 import { selectTests, detectBaseBranch, getChangedFiles, LLM_JUDGE_TOUCHFILES, GLOBAL_TOUCHFILES } from './helpers/touchfiles';
 
 const ROOT = path.resolve(import.meta.dir, '..');
+
+function readEvalDoc(relPath: string): string {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf-8')
+    .replace(/\{\{BIN_DIR\}\}/g, 'bin')
+    .replace(/\{\{SKILL_ROOT\}\}/g, '/skills/gstack')
+    .replace(/\{\{SKILL_NAME\}\}/g, 'skill')
+    .replace(/\{\{CHILD_SKILL\}\}/g, 'child-skill');
+}
 // Run when EVALS=1 is set (requires ANTHROPIC_API_KEY in env)
 const evalsEnabled = !!process.env.EVALS;
 const describeEval = evalsEnabled ? describe : describe.skip;
@@ -65,10 +73,7 @@ describeIfSelected('LLM-as-judge quality evals', [
 ], () => {
   testIfSelected('command reference table', async () => {
     const t0 = Date.now();
-    const content = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf-8');
-    const start = content.indexOf('## Command Reference');
-    const end = content.indexOf('## Tips');
-    const section = content.slice(start, end);
+    const section = fs.readFileSync(path.join(ROOT, 'runtime', 'browse-command-reference.md'), 'utf-8');
 
     const scores = await judge('command reference table', section);
     console.log('Command reference scores:', JSON.stringify(scores, null, 2));
@@ -121,8 +126,16 @@ describeIfSelected('LLM-as-judge quality evals', [
   testIfSelected('browse/SKILL.md reference', async () => {
     const t0 = Date.now();
     const content = fs.readFileSync(path.join(ROOT, 'browse', 'SKILL.md'), 'utf-8');
-    const start = content.indexOf('## Snapshot Flags');
-    const section = content.slice(start);
+    const browseWorkflows = fs.readFileSync(path.join(ROOT, 'runtime', 'browse-workflows.md'), 'utf-8');
+    const commandReference = fs.readFileSync(path.join(ROOT, 'runtime', 'browse-command-reference.md'), 'utf-8');
+    const start = content.indexOf('## Extended Workflows');
+    const section = [
+      content.slice(start),
+      '\n\n## Runtime Browse Workflows Loaded From Sidecar\n\n',
+      browseWorkflows,
+      '\n\n## Runtime Command Reference Loaded From Sidecar\n\n',
+      commandReference,
+    ].join('');
 
     const scores = await judge('browse skill reference (flags + commands)', section);
     console.log('Browse SKILL.md scores:', JSON.stringify(scores, null, 2));
@@ -172,10 +185,7 @@ describeIfSelected('LLM-as-judge quality evals', [
 
   testIfSelected('regression vs baseline', async () => {
     const t0 = Date.now();
-    const generated = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf-8');
-    const genStart = generated.indexOf('## Command Reference');
-    const genEnd = generated.indexOf('## Tips');
-    const genSection = generated.slice(genStart, genEnd);
+    const genSection = fs.readFileSync(path.join(ROOT, 'runtime', 'browse-command-reference.md'), 'utf-8');
 
     const baseline = `## Command Reference
 
@@ -260,13 +270,27 @@ Scores are 1-5 overall quality.`,
 // --- Part 7: QA skill quality evals (C6) ---
 
 describeIfSelected('QA skill quality evals', ['qa/SKILL.md workflow', 'qa/SKILL.md health rubric', 'qa/SKILL.md anti-refusal'], () => {
-  const qaContent = fs.readFileSync(path.join(ROOT, 'qa', 'SKILL.md'), 'utf-8');
+  const qaContent = readEvalDoc('qa/SKILL.md');
+  const qaSetupContent = readEvalDoc('runtime/qa-setup.md');
+  const qaMethodologyContent = readEvalDoc('runtime/qa-methodology.md');
+  const qaTriageContent = readEvalDoc('runtime/qa-triage.md');
+  const qaFixLoopContent = readEvalDoc('runtime/qa-fix-loop.md');
+  const qaFinalReportingContent = readEvalDoc('runtime/qa-final-reporting.md');
 
   testIfSelected('qa/SKILL.md workflow', async () => {
     const t0 = Date.now();
-    const start = qaContent.indexOf('## Workflow');
-    const end = qaContent.indexOf('## Health Score Rubric');
-    const section = qaContent.slice(start, end);
+    const start = qaContent.indexOf('## Setup');
+    const end = qaContent.indexOf('## Additional Rules');
+    if (start === -1 || end === -1) throw new Error('QA workflow markers missing');
+    const generatedWorkflow = qaContent.slice(start, end);
+    const section = [
+      generatedWorkflow,
+      `Loaded sidecar: runtime/qa-setup.md\n\n${qaSetupContent}`,
+      `Loaded sidecar: runtime/qa-methodology.md\n\n${qaMethodologyContent}`,
+      `Loaded sidecar: runtime/qa-triage.md\n\n${qaTriageContent}`,
+      `Loaded sidecar: runtime/qa-fix-loop.md\n\n${qaFixLoopContent}`,
+      `Loaded sidecar: runtime/qa-final-reporting.md\n\n${qaFinalReportingContent}`,
+    ].join('\n\n---\n\n');
 
     const scores = await callJudge<JudgeScore>(`You are evaluating the quality of a QA testing workflow document for an AI coding agent.
 
@@ -307,8 +331,9 @@ ${section}`);
 
   testIfSelected('qa/SKILL.md health rubric', async () => {
     const t0 = Date.now();
-    const start = qaContent.indexOf('## Health Score Rubric');
-    const section = qaContent.slice(start);
+    const start = qaMethodologyContent.indexOf('## Health Score Rubric');
+    if (start === -1) throw new Error('QA health rubric marker missing');
+    const section = qaMethodologyContent.slice(start);
 
     const scores = await callJudge<JudgeScore>(`You are evaluating a health score rubric that an AI agent must follow to compute a numeric QA score.
 
@@ -349,12 +374,14 @@ ${section}`);
   testIfSelected('qa/SKILL.md anti-refusal', async () => {
     const t0 = Date.now();
     // Extract both the diff-aware mode section and Important Rules section
-    const diffAwareStart = qaContent.indexOf('### Diff-aware');
-    const diffAwareEnd = qaContent.indexOf('### Full');
-    const rulesStart = qaContent.indexOf('## Important Rules');
-    const rulesEnd = qaContent.indexOf('## Framework-Specific');
-    const diffAwareSection = qaContent.slice(diffAwareStart, diffAwareEnd);
-    const rulesSection = qaContent.slice(rulesStart, rulesEnd);
+    const diffAwareStart = qaMethodologyContent.indexOf('### Diff-aware');
+    const diffAwareEnd = qaMethodologyContent.indexOf('### Full');
+    const rulesStart = qaMethodologyContent.indexOf('## Important Rules');
+    if (diffAwareStart === -1 || diffAwareEnd === -1 || rulesStart === -1) {
+      throw new Error('QA anti-refusal markers missing');
+    }
+    const diffAwareSection = qaMethodologyContent.slice(diffAwareStart, diffAwareEnd);
+    const rulesSection = qaMethodologyContent.slice(rulesStart);
 
     const result = await callJudge<{ would_browse: boolean; fallback_behavior: string; confidence: number; reasoning: string }>(`You are evaluating whether a QA testing skill document would cause an AI agent to USE THE BROWSER or REFUSE to use the browser in a specific scenario.
 
@@ -480,10 +507,10 @@ describeIfSelected('Baseline score pinning', ['baseline score pinning'], () => {
     const baselines = JSON.parse(fs.readFileSync(baselinesPath, 'utf-8'));
     const regressions: string[] = [];
 
-    const skillContent = fs.readFileSync(path.join(ROOT, 'SKILL.md'), 'utf-8');
-    const cmdStart = skillContent.indexOf('## Command Reference');
-    const cmdEnd = skillContent.indexOf('## Tips');
-    const cmdSection = skillContent.slice(cmdStart, cmdEnd);
+    // Root SKILL.md intentionally delegates the full table to the runtime
+    // sidecar; pin the table itself so centralization does not look like a
+    // quality regression.
+    const cmdSection = fs.readFileSync(path.join(ROOT, 'runtime', 'browse-command-reference.md'), 'utf-8');
     const cmdScores = await judge('command reference table', cmdSection);
 
     for (const dim of ['clarity', 'completeness', 'actionability'] as const) {
@@ -532,6 +559,7 @@ async function runWorkflowJudge(opts: {
   skillPath: string;
   startMarker: string;
   endMarker: string | null;
+  supportPaths?: string[];
   judgeContext: string;
   judgeGoal: string;
   thresholds?: { clarity: number; completeness: number; actionability: number };
@@ -540,7 +568,7 @@ async function runWorkflowJudge(opts: {
   const defaults = { clarity: 4, completeness: 3, actionability: 4 };
   const thresholds = { ...defaults, ...opts.thresholds };
 
-  const content = fs.readFileSync(path.join(ROOT, opts.skillPath), 'utf-8');
+  const content = readEvalDoc(opts.skillPath);
   const startIdx = content.indexOf(opts.startMarker);
   if (startIdx === -1) throw new Error(`Start marker not found in ${opts.skillPath}: "${opts.startMarker}"`);
 
@@ -551,6 +579,13 @@ async function runWorkflowJudge(opts: {
     section = content.slice(startIdx, endIdx);
   } else {
     section = content.slice(startIdx);
+  }
+  if (opts.supportPaths?.length) {
+    const support = opts.supportPaths.map((supportPath) => {
+      const supportContent = readEvalDoc(supportPath);
+      return `\n\n---\n\nLoaded sidecar: ${supportPath}\n\n${supportContent}`;
+    }).join('');
+    section = `${section}${support}`;
   }
 
   const scores = await callJudge<JudgeScore>(`You are evaluating the quality of ${opts.judgeContext} for an AI coding agent.
@@ -626,6 +661,11 @@ describeIfSelected('Plan Review skill evals', [
       skillPath: 'plan-ceo-review/SKILL.md',
       startMarker: '## Step 0: Nuclear Scope Challenge',
       endMarker: '## Review Sections',
+      supportPaths: [
+        'runtime/plan-ceo-scope-challenge.md',
+        'runtime/plan-ceo-persist-plan.md',
+        'runtime/plan-ceo-mode-selection.md',
+      ],
       judgeContext: 'a CEO/founder plan review framework with 4 scope modes',
       judgeGoal: 'how to conduct a CEO-perspective plan review: challenge scope, select a mode (Expansion, Selective Expansion, Hold Scope, Reduction), then review sections interactively',
     });
@@ -676,7 +716,13 @@ describeIfSelected('Design skill evals', ['design-review/SKILL.md fix loop', 'de
       suite: 'Design skill evals',
       skillPath: 'design-consultation/SKILL.md',
       startMarker: '## Phase 1:',
-      endMarker: '## Phase 4:',
+      endMarker: '## Phase 5:',
+      supportPaths: [
+        'runtime/design-consultation-taste-profile.md',
+        'runtime/design-consultation-research.md',
+        'runtime/design-outside-voices-consultation.md',
+        'runtime/design-consultation-proposal-guidance.md',
+      ],
       judgeContext: 'a design consultation research and proposal workflow',
       judgeGoal: 'how to gather product context, research the competitive landscape, and produce a complete design system proposal with typography, color, spacing, and motion specifications',
     });
@@ -695,6 +741,13 @@ describeIfSelected('Deploy skill evals', [
       skillPath: 'land-and-deploy/SKILL.md',
       startMarker: '## Step 1: Pre-flight',
       endMarker: '## Important Rules',
+      supportPaths: [
+        'runtime/land-deploy-first-run.md',
+        'runtime/land-deploy-readiness-gate.md',
+        'runtime/land-deploy-version-drift.md',
+        'runtime/land-deploy-merge.md',
+        'runtime/land-deploy-execution.md',
+      ],
       judgeContext: 'a merge-deploy-verify workflow for landing PRs to production',
       judgeGoal: 'how to merge a PR via GitHub CLI, wait for CI and deploy workflows (with platform-specific strategies for Fly.io/Render/Vercel/Netlify), run canary health checks on production, and offer revert if something breaks — with timing data logged for retrospectives',
     });
@@ -739,7 +792,9 @@ describeIfSelected('Deploy skill evals', [
 
 // Block 5: Other skills
 describeIfSelected('Other skill evals', [
-  'retro/SKILL.md instructions', 'qa-only/SKILL.md workflow', 'gstack-upgrade/SKILL.md upgrade flow',
+  'retro/SKILL.md instructions', 'qa-only/SKILL.md workflow', 'make-pdf/SKILL.md reference',
+  'setup-gbrain/SKILL.md workflow', 'open-gstack-browser/SKILL.md workflow',
+  'gstack-upgrade/SKILL.md upgrade flow',
 ], () => {
   testIfSelected('retro/SKILL.md instructions', async () => {
     await runWorkflowJudge({
@@ -759,9 +814,67 @@ describeIfSelected('Other skill evals', [
       suite: 'Other skill evals',
       skillPath: 'qa-only/SKILL.md',
       startMarker: '## Workflow',
-      endMarker: '## Important Rules',
+      endMarker: '## Additional Rules',
+      supportPaths: [
+        'runtime/qa-setup.md',
+        'runtime/qa-methodology.md',
+        'runtime/qa-only-reporting.md',
+        'qa/templates/qa-report-template.md',
+        'qa/references/issue-taxonomy.md',
+      ],
       judgeContext: 'a report-only QA testing workflow',
       judgeGoal: 'how to systematically QA test a web application and produce a structured report with health score, screenshots, and repro steps — without fixing anything',
+    });
+  }, 30_000);
+
+  testIfSelected('make-pdf/SKILL.md reference', async () => {
+    await runWorkflowJudge({
+      testName: 'make-pdf/SKILL.md reference',
+      suite: 'Other skill evals',
+      skillPath: 'make-pdf/SKILL.md',
+      startMarker: '## Core patterns',
+      endMarker: null,
+      supportPaths: [
+        'runtime/make-pdf-reference.md',
+      ],
+      judgeContext: 'a markdown-to-PDF command reference and workflow',
+      judgeGoal: 'how to generate polished PDFs from markdown, choose common flags for cover pages, TOCs, watermarks, page layout, metadata, network images, preview mode, and handle output paths and common failures',
+    });
+  }, 30_000);
+
+  testIfSelected('setup-gbrain/SKILL.md workflow', async () => {
+    await runWorkflowJudge({
+      testName: 'setup-gbrain/SKILL.md workflow',
+      suite: 'Other skill evals',
+      skillPath: 'setup-gbrain/SKILL.md',
+      startMarker: '# /setup-gbrain',
+      endMarker: null,
+      supportPaths: [
+        'runtime/setup-gbrain-flow-controls.md',
+        'runtime/setup-gbrain-local-init.md',
+        'runtime/setup-gbrain-supabase-auto-provision.md',
+        'runtime/setup-gbrain-remote-mcp.md',
+        'runtime/setup-gbrain-mcp-registration.md',
+        'runtime/setup-gbrain-sync-ingest.md',
+        'runtime/setup-gbrain-finalization.md',
+      ],
+      judgeContext: 'a gbrain onboarding workflow for local, Supabase, and remote MCP setup',
+      judgeGoal: 'how to detect current gbrain state, choose the right setup path, install and initialize the brain, register MCP, apply repo trust policy, configure artifact sync/transcript ingest, persist CLAUDE.md guidance, protect secrets, and stop at hard safety gates',
+    });
+  }, 30_000);
+
+  testIfSelected('open-gstack-browser/SKILL.md workflow', async () => {
+    await runWorkflowJudge({
+      testName: 'open-gstack-browser/SKILL.md workflow',
+      suite: 'Other skill evals',
+      skillPath: 'open-gstack-browser/SKILL.md',
+      startMarker: '# /open-gstack-browser',
+      endMarker: null,
+      supportPaths: [
+        'runtime/open-gstack-browser-user-guide.md',
+      ],
+      judgeContext: 'a headed browser launch and user onboarding workflow',
+      judgeGoal: 'how to clean stale browser state, launch headed GStack Browser, verify port and extension availability, guide the user to the Side Panel, handle manual extension fallback or connection trouble, run a visible demo, and explain sidebar chat and next actions',
     });
   }, 30_000);
 
@@ -778,18 +891,11 @@ describeIfSelected('Other skill evals', [
   }, 30_000);
 });
 
-// Voice directive eval — tests that the voice section produces the right tone
+// Voice directive eval — tests that the runtime voice contract produces the right tone
 describeIfSelected('Voice directive eval', ['voice directive tone'], () => {
   testIfSelected('voice directive tone', async () => {
     const t0 = Date.now();
-    // Read a tier 2+ skill to get the full voice directive in context
-    const content = fs.readFileSync(path.join(ROOT, 'review', 'SKILL.md'), 'utf-8');
-    const voiceStart = content.indexOf('## Voice');
-    if (voiceStart === -1) {
-      throw new Error('Voice section not found in review/SKILL.md. Was preamble.ts regenerated?');
-    }
-    const voiceEnd = content.indexOf('\n## ', voiceStart + 1);
-    const voiceSection = content.slice(voiceStart, voiceEnd > 0 ? voiceEnd : voiceStart + 3000);
+    const voiceSection = fs.readFileSync(path.join(ROOT, 'runtime', 'voice-full.md'), 'utf-8');
 
     const result = await callJudge<{
       directness: number;

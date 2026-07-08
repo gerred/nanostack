@@ -40,7 +40,7 @@ export interface RecommendationScore {
   present: boolean;
   /** Deterministic: the recommendation names exactly one option (no hedging). */
   commits: boolean;
-  /** Deterministic: the literal token "because " follows the choice. */
+  /** Deterministic: the literal token "because" introduces the reason. */
   has_because: boolean;
   /** Haiku judge, 1-5: specificity of the because-clause. See rubric in judgeRecommendation. */
   reason_substance: number;
@@ -237,7 +237,9 @@ export async function judgeRecommendation(askUserText: string): Promise<Recommen
   const recBody = recLine?.[1]?.trim() ?? '';
 
   // has_because: literal "because" token in the body, per the format spec.
-  const becauseMatch = recBody.match(/\bbecause\s+(.+?)$/i);
+  // Allow markdown emphasis to close immediately after "because", e.g.
+  // "**Recommendation: A because** the plan touches cache failure paths."
+  const becauseMatch = recBody.match(/\bbecause(?:[*_]+)?\s+(.+?)$/i);
   const has_because = !!becauseMatch;
   const reason_text = becauseMatch?.[1]?.trim() ?? '';
 
